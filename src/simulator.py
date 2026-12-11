@@ -11,7 +11,8 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 
-from src.allocation import NODE_LIMIT, Assignment, allocate, greedy, id_key, initial_states
+from src.allocation import (NODE_LIMIT, Assignment, RouteCache, allocate, greedy, id_key,
+                            initial_states)
 from src.cost_model import edge_costs
 from src.data_loader import Incident, Scenario
 
@@ -90,6 +91,7 @@ def simulate(
     solve = POLICIES[policy]
     costs = edge_costs(scenario, tau=tau, unobserved_traffic=unobserved_traffic,
                        unreported=unreported)  # once, t = 0
+    routes = RouteCache(scenario, costs)  # ONE route cache per simulation: costs are static (D8)
     states = initial_states(scenario)
     assignments: list[Assignment] = []
     unhandled: list[str] = []
@@ -97,9 +99,10 @@ def simulate(
     for t, incidents in rounds_by_time(scenario.incidents):
         # Only THIS round's incidents and the CURRENT states are passed: no look-ahead.
         if policy == "csp":
-            new, missed, states, st = allocate(scenario, costs, t, incidents, states, node_limit)
+            new, missed, states, st = allocate(scenario, costs, t, incidents, states, node_limit,
+                                           routes=routes)
         else:
-            new, missed, states, st = solve(scenario, costs, t, incidents, states)
+            new, missed, states, st = solve(scenario, costs, t, incidents, states, routes=routes)
         assignments.extend(new)
         unhandled.extend(missed)
         rounds.append(RoundStats(t, tuple(i.id for i in incidents), st.nodes, st.hit_limit,

@@ -193,6 +193,67 @@ default [0, inf) in `Scenario`, and the identical A1 outputs from Prompt 4.
 
 ---
 
+## Prompt 6: Phase 2, multi-skill teams and duty in allocation (2026-12-11, Claude Code in PyCharm)
+
+> Phase 2 (multi-skill teams + duty in allocation). Follow CLAUDE.md, decisions D1-D5 and D8. Explain the plan in at most 5 lines first.
+> 1. Route cache: edge costs are static for the whole simulation, so create ONE RouteCache per simulation (A* results keyed by (from, to)) instead of one per round. Test: cached result == fresh A* on 200 random node pairs of the A2 city.
+> 2. One function computes a responder's dispatch option for an incident at time now: start = max(now, free_at); allowed only if start lies inside an on-duty interval (D4); location at start = its base if start is in a later shift than its last activity (D5), else its current location; arrival = start + route time. CSP and greedy both use it.
+> 3. Teams (D1, D2): for required skills K, candidate teams = minimal covers of K by responders with a valid option, size <= |K|; a member that adds no new skill is not allowed. Team arrival = max member arrival; late iff team arrival > deadline; all members are busy until finish = team arrival + time_required and are then at the incident. Each member gets its own Assignment (own path, own start) with the shared incident_id. A responder may only join a team whose finish is before its next shift start (D5).
+> 4. CSP: variables = the round's incidents, values = teams; keep backtracking, MRV (fewest on-time teams), forward checking and branch and bound; objective (weighted late, total team size, total response time), lexicographic (D3). In a comment, explain why the A1 lower bound is still valid with teams.
+> 5. Greedy baseline: incidents in id order, each takes the team with the earliest team arrival (ties: smaller team, then ids).
+> 6. Tests: (a) A1 scenarios give exactly the A1 results (small 28.6% / weighted missed 24, medium 91.7% / 4, large 65.0% / 36); (b) CSP == brute force over all team combinations on 20 random small rounds (<= 3 incidents, <= 6 responders, multi-skill) on the A2 city; (c) a two-skill incident with no single coverer gets a 2-member team whose arrival is the later member's; (d) an off-duty responder is never chosen, a job starting 1 s before shift end is allowed and overruns; (e) after a shift change the responder starts from its base; (f) no team contains a member that adds no skill; (g) a responder whose next shift starts before the team's finish is never in that team.
+> End with: pytest output, the allocate() runtime on a 3-incident round, a 5-line summary, SUGGESTION sentences.
+
+**Response:** Claude rewrote `src/allocation.py`:
+- a `RouteCache` shared by every round of one simulation;
+- one dispatch-option function (`_Planner.option`) used by both the CSP and greedy;
+- `minimal_covers`, and `Team` (arrival = the latest member's, the D5 check);
+- the CSP over teams with the objective (late, size, response);
+- greedy over teams.
+
+The simulator creates one `RouteCache`. All seven A1 golden outputs (`results/*-csp`, `*-greedy`) are
+byte-identical.
+
+Test (b) failed on 5 of 20 random rounds. Claude found that all 5 share a responder between two
+incidents. A scratch CSP that branches over every incident order matched the brute force on 20/20.
+So the cause is the A1 limitation already documented in allocation.py: MRV fixes the job order of
+a shared responder. Branching over all orders kept the A1 headline numbers but needed 10–50× more
+nodes, and it would make MRV irrelevant to the answer, which breaks the A1 "no MRV" mutant and the
+A1 report claim. Claude asked me which option to take.
+
+**What I did:** I chose to keep MRV and make test (b) honest:
+- CSP == brute force on rounds without a shared responder (12/20; 5 of those have ≥ 2 incidents and
+  8 have a two-skill incident);
+- CSP ≥ brute force on the other rounds.
+
+A second difference was only bookkeeping: the brute force charged for incidents that had no team at
+the start of the round, which `allocate` reports as unhandled. The brute force now leaves them out,
+like `allocate`. Three mutants in `tools/mutation_sweep.py` point at the rewritten lines, with the
+same bugs.
+
+**How I checked it:**
+- pytest: 152 passed, 1 skipped. The mutation sweep catches 35/35 mutants.
+- The brute force is independent: it uses plain scans of the shifts, its own minimal-cover check and
+  direct A\*.
+- The A1 golden runs are byte-identical.
+- allocate() on 3-incident rounds (30 responders, warm cache): median 2.2 ms, max 60.5 ms.
+- `run.py` on the generated day now stops in `compute_statistics` ("an incident was assigned more
+  than once"), because teams give two plan entries per incident. Statistics v2 is Phase 3.
+
+---
+
+## Prompt 7: Phase 2 sentences into the report (2026-12-11, Claude Code in PyCharm)
+
+> add the suggestion in the report and keep it short
+
+**Response:** Claude added a shortened version of the Phase 2 SUGGESTION to section 1 of `report.md`
+(3 sentences), under the heading **Teams.**
+**What I did:** accepted.
+**How I checked it:** read it against `minimal_covers`, `Team`, the CSP objective and the
+lower-bound comment in `src/allocation.py`.
+
+---
+
 <!-- One entry per phase prompt (Phases 1-8), plus every follow-up that changed something:
      a bug you asked it to fix, a suggestion you rejected, a question about a concept.
      The report's Part 2 and the disclosure page need at least one case where YOU corrected
