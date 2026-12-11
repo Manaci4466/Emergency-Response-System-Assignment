@@ -406,6 +406,106 @@ or duty; the shift checks are re-implemented as plain scans.
 
 ---
 
+## Prompt 14: Phase 5, deep-learning demand forecaster (2026-12-11, Claude Code in PyCharm)
+
+> Phase 5 (deep learning: demand forecaster). Follow CLAUDE.md, D9-D12 and the no-leakage rules. Explain the plan in at most 5 lines first, linked to the DL1 slides (perceptron, MLP, ReLU, quadratic loss, backprop, gradient descent, early stopping).
+> 1. src/districts.py: 6 districts = a 3 x 2 grid over the city's bounding box; waiting node per district = the node with the lowest mean expected travel time to the other nodes of its district (A1 cost model, tau 0.5). Vehicle-type demand: map every skill to the vehicle type that holds it most often in responders.csv; an incident adds 1 for each distinct vehicle type among its skills. Print the mapping and the 6 waiting nodes; test 25 nodes per district.
+> 2. src/features.py: features(released, t) uses ONLY incidents with timestamp <= t: counts per (district, vehicle type) in [t-15m,t), [t-30m,t), [t-60m,t), [t-120m,t) = 72 values, plus sin/cos of the time of day and a one-hot of the 2-hour clock block = 80 values. target(day, t) = counts per (district, vehicle type) in [t, t+60m) = 18 values. One sample every 300 s for t in [1800, 39600]. Test: adding an incident with timestamp > t never changes features(t).
+> 3. src/mlp.py, numpy only, written by hand: 80 -> H (ReLU) -> 18 (linear); loss = 0.5 * mean squared error; backpropagation as on the DL1 slides; mini-batch gradient descent (batch 64); He initialisation; fixed seed. Tests: gradients match finite differences (relative error < 1e-5) on a tiny network; a toy linear target is learned to near-zero loss.
+> 4. src/train_forecaster.py: datasets from data/Scenarios, split by splits.csv (whole days); standardise with mean/std of the TRAINING samples only; early stopping on validation loss (patience 20, keep the best weights); grid H in {16, 32, 64} x learning rate in {0.01, 0.003}, chosen on validation loss only. Save models/forecaster.json (weights, scaler, feature config, chosen H and learning rate, seed, training and validation day names, best epoch) and results/forecast_training.csv (epoch, train loss, validation loss for the chosen setting).
+> 5. src/forecasters.py: one interface predict(released, t) -> 18 values, for: tod (mean target per clock time over training days), persistence (counts of the last 60 min), linear (same trainer, no hidden layer), mlp (loads models/forecaster.json read-only).
+> 6. A script writes results/forecast_eval.md: MSE and hottest-district hit rate (per vehicle type) on the validation days for all four forecasters.
+> End with: pytest output, chosen H, learning rate and best epoch, the forecast_eval table as written, a 5-line summary, SUGGESTION sentences. Give me the numbers; I write the interpretation.
+
+**Response:**
+- **New modules:**
+  - `src/districts.py`: row-major numbering, checked against the known bases;
+  - `src/features.py`;
+  - `src/mlp.py`: hand-written forward pass, backprop, mini-batch gradient descent, early stopping;
+  - `src/train_forecaster.py`;
+  - `src/forecasters.py`: tod, persistence, linear, mlp.
+- **Evaluation script:** `tools/forecast_eval.py`.
+- **Training:** seed 2026, 12192 training and 3048 validation samples. The grid chose H = 64,
+  learning rate 0.01, best epoch 365 (stopped at 385), validation loss 1.9516. Two settings (H 16
+  and 32 at lr 0.003) reached the 1000-epoch cap without stopping early.
+- **Validation days, MSE:** tod 19.40, persistence 23.95, linear 9.13, mlp 3.90.
+- **Validation days, hottest-district hit rate (mean):** 18.8%, 50.2%, 70.6%, 85.1%.
+- **Waiting nodes:** N33, N52, F3, F1, F2, N119.
+- **Mutation sweep:** `models/` was added to its copy list.
+
+**What I did:** *(fill in: your interpretation and any change)*
+
+**How I checked it:**
+- pytest: 196 passed, 1 skipped. The mutation sweep catches 35/35 mutants.
+- Backprop matches central finite differences (relative error < 1e-5) for the MLP and the linear
+  model.
+- The saved scaler equals the mean and std of the 96 training days (recomputed in a test).
+- The training and validation day lists are disjoint.
+- The MLP's MSE (3.9032) is twice its validation loss (1.9516), as expected for 0.5 · MSE.
+- Two of Claude's own test expectations were wrong at first and were caught by the run: a
+  hand-counted feature window, and the toy MLP still improving at 600 epochs. Only the tests were
+  corrected.
+
+---
+
+## Prompt 15: Part 1 in my own words + disclosure fixes (2026-12-11, Claude Code in PyCharm)
+
+> fix my report to match this but make sure to keep it under the 2-3 page limit: *(pasted review from Claude chat: Part 1 is almost word for word Claude Code's SUGGESTION sentences, so rewrite it in my own words; a table of facts per point (before, unchanged, changes, why the drop, D3 evidence, D4/D5, tests); fix the D3 and D5 disclosure items; add the attribution item)*
+
+**Response:** Claude Code did NOT write the Part 1 prose, because the review asks for my own words.
+It removed the four SUGGESTION paragraphs. In their place it added:
+- the factual components table;
+- under each Part 1 heading, a comment with the fact, its file, and a question for me to answer.
+
+It corrected the disclosure list:
+- D3: the real reason, plus the 4-objective check;
+- D5: who said what (Claude chat vs Claude Code);
+- a new item: the off-duty explanation of the score drop versus my attribution run.
+
+**What I did:** *(fill in: my rough sentences per heading, then Claude chat tightens them)*
+**How I checked it:** every fact in the comments matches its file: `results/a1_before.txt`,
+`results/diagnostics/*.md`, `results/baseline/Scenario1/statistics.txt` and the test output.
+
+---
+
+## Prompt 16: my Part 1 answers, corrected and put in the report (2026-12-11, Claude Code in PyCharm)
+
+> Before: My code before did not support two-skill incidents. The validator before was based on the plan code.
+> What stayed the same: the road and traffic models can stay the same because it is not that the traffic model and road are changed. It is the responder capibilities, shifts and one city and generated incidents.
+> Teams and D3: It takes capacity when one responder already arrives on time
+> Shifts: because it can be of use for very incident-heavy moments.
+> Why the score dropped: that the system is becoming more efficiënt!
+> The pending pool keeps all teams or responders that are busy
+> Fix my answers and understand the goal is not for me to perfectly understand but to understand enough. So correct and refine my answers and put them in the report!
+
+**Response:** Claude Code corrected three answers, with the reason for each:
+- The old validator was independent of the planner, but it only knew the A1 rules.
+- The score dropped because the A2 rules are stricter (shifts, two-skill work), not because the
+  system got more efficient. Evidence: the attribution run returns exactly to 96.7% when both are
+  undone.
+- The pending pool holds released incidents that are not yet assigned, not responders.
+
+It also made the overtime reason precise: without overtime, nobody could start a job near the end of
+a shift. It then wrote Part 1 from my answers and the files, adding no new claims, plus a Releases
+and a Tests paragraph built from the facts, and added an item to the disclosure list.
+**What I did:** accepted the corrections; *(re-read Part 1 and check that I can explain each sentence)*
+**How I checked it:** every number in Part 1 matches its file in brackets.
+
+---
+
+## Prompt 17: CLAUDE.md known value + linear policy in Phases 6–7 (2026-12-11, Claude Code in PyCharm)
+
+> Two small changes, then Phase 6:
+> 1. In CLAUDE.md "Known values", replace the exploratory-forecast bullet with: "The 12-day exploratory sketch overfitted after about 50 epochs; with 96 training days the best epochs were 365-1000 (results/forecast_training.csv, Phase 5 grid)."
+> 2. In Phase 6 and Phase 7, also include the 'linear' forecaster as a repositioning policy, so the evaluation has four forecasts of increasing quality (tod, persistence, linear, mlp). Then I can check whether a better forecast gives a better plan.
+
+**Response:** Claude replaced the known-value bullet. It added `linear` to the `--reposition` options,
+to the Phase 6 and Phase 7 build steps (5 policies: none, tod, persistence, linear, mlp) and to D10.
+**What I did:** accepted.
+**How I checked it:** read the CLAUDE.md diff.
+
+---
+
 <!-- One entry per phase prompt (Phases 1-8), plus every follow-up that changed something:
      a bug you asked it to fix, a suggestion you rejected, a question about a concept.
      The report's Part 2 and the disclosure page need at least one case where YOU corrected

@@ -45,7 +45,7 @@ requirement changes. Understanding matters more than features. Deadline: 11 Dece
 
 ## Run (target; Phase 8 makes the README match what exists)
 ```
-python run.py <scenario folder> [--policy csp|greedy] [--reposition none|tod|persistence|mlp]
+python run.py <scenario folder> [--policy csp|greedy] [--reposition none|tod|persistence|linear|mlp]
 python run.py --generate --seed 42 --split training --day 0 [same options]
     other options: --out DIR, --tick 1, --tau 0.5, --reposition-interval 300, --max-move 900,
                    --unobserved-traffic 1.0, --node-limit 100000
@@ -101,8 +101,10 @@ Scenarios/{small,medium,large}   A1 scenarios, kept as regression tests
 5. Forecaster: districts, features, a numpy MLP with a gradient check, training with early stopping
    and a small grid, `models/forecaster.json`, four forecasters behind one interface,
    `results/forecast_eval.md`.
-6. Repositioning (D10): the same rule for tod / persistence / mlp, `moves.json`, and a frozen-model test.
-7. Frozen evaluation on `data/Evaluation`: 5 policies, compared per day, `results/eval.md`.
+6. Repositioning (D10): the same rule for tod / persistence / linear / mlp, `moves.json`, and a
+   frozen-model test.
+7. Frozen evaluation on `data/Evaluation`: 5 policies (none, tod, persistence, linear, mlp: four
+   forecasts of increasing quality), compared per day, `results/eval.md`.
 8. Wrap-up: the README matches the code, fresh-clone reproduction, test counts.
 
 ## Design decisions
@@ -153,7 +155,7 @@ These A1 decisions still hold unless replaced below:
   900 s are not made. A move ends at the district's waiting node. A move can be interrupted: a unit
   dispatched during a move starts from the next node on its move path, at the time it reaches that
   node; moves.json records the shortened move. Baseline `none` = wait where the last job ended (A1
-  decision 8). `tod`, `persistence` and `mlp` use the SAME rule with a different forecaster.
+  decision 8). `tod`, `persistence`, `linear` and `mlp` use the SAME rule with a different forecaster.
 - **D11 Data.** Seed 42: 96 training + 24 validation days. Seed 73: 10 evaluation days. Demand scale 1.0.
 - **D12 No leakage.** See "No-leakage rules" above.
 
@@ -207,6 +209,5 @@ These A1 decisions still hold unless replaced below:
   `.release_until(t)` returns dicts whose timestamp, deadline and time_required are ints.
   `incident_generator.py` imports `demand_process` by absolute name, so put `generator/` on `sys.path`
   before importing it.
-- An exploratory forecast check (not for the report) showed that a small MLP clearly beats the
-  time-of-day and persistence baselines, and that validation loss rises after about 50 epochs.
-  Early stopping is therefore needed.
+- The 12-day exploratory sketch overfitted after about 50 epochs; with 96 training days the best
+  epochs were 365-1000 (results/forecast_training.csv, Phase 5 grid).
