@@ -1,259 +1,313 @@
-# Emergency Response Decision-Support System
+<!-- TARGET README for Assignment 2. It describes the system as planned in CLAUDE.md.
+     Phase 8 makes it match the code exactly: remove anything that was not built, and fill every
+     <...> placeholder ONLY with numbers copied from files in results/. Delete this comment then. -->
 
-Artificial Intelligence, UAntwerpen. Report: [`report.md`](report.md) · LLM prompt log:
-[`PROMPTS.md`](https://github.com/Manaci4466/Emergency-Response-System-Assignment/blob/main/PROMPTS.md)
+# Emergency Response Decision-Support System (Assignment 2)
 
-The system plans which emergency responder goes to which incident, and along which route, in a city
-whose road conditions are uncertain. It combines the course techniques in one pipeline (Notes N = the
-course notes, UC Berkeley CS 188 Note N):
+AI practicum (Artificial Intelligence, Universiteit Antwerpen), Emergency Response assignment 2.
+Author: Manasseh Ophalfens.
 
-1. **Bayesian network** (Notes 6): noisy road reports (citizen, police, sensor) + weather → P(road status).
-2. **Hidden Markov model** (Notes 8): historical traffic observations → belief over the current traffic level.
-3. **A\* search** (Notes 1): fastest route on the directed road graph with expected travel times.
-4. **Constraint satisfaction** (Notes 2): responders are assigned to incidents with backtracking,
-   MRV, forward checking and branch and bound, round by round as incidents become known.
+Assignment 2 extends the Assignment 1 system (git tag `a1-submission`) in four ways:
 
-`run.py` writes the plan (`plan.json`) and its statistics (`statistics.txt`), and an independent
-validator re-checks the written plan.
+- **Multi-skill incidents.** An incident can need several skills. It is served by a *team* of
+  responders that together bring every required skill to the scene.
+- **Shifts.** Every responder has public on-duty intervals. A responder can be *free* (no job) without
+  being *on duty*, and the other way round.
+- **Generated incident releases.** Incident days come from the provided generator. The planner only
+  sees an incident once `release_until(t)` has released it.
+- **Deep learning.** A small neural network (an MLP written by hand in numpy) forecasts next-hour
+  demand per district and vehicle type from the incidents released so far. The forecast decides
+  where idle responders wait.
+
+| Technique | Where | What it does here |
+|---|---|---|
+| Bayesian reasoning | `src/bayes.py` | P(road status \| weather, reports) for every directed road (unchanged from A1) |
+| Hidden Markov Model | `src/hmm.py` | Forward algorithm: current traffic level per road (unchanged from A1) |
+| Search (A\*) | `src/search.py` | Fastest route between two nodes on expected travel times (unchanged; results cached per day) |
+| Constraint-based allocation | `src/allocation.py` | CSP over *teams*: backtracking + MRV + forward checking + branch and bound, now duty-aware |
+| Deep learning | `src/mlp.py`, `src/train_forecaster.py` | MLP demand forecaster, trained with backpropagation and early stopping |
+
+The design, results and reflection are in the report (`docs/a1/report.pdf`, written from `report.md`).
+This README is enough to install, run, reproduce and understand the code.
 
 ---
 
-## 1. Scenarios
+## 1. Quick start
 
-The three provided datasets live in `Scenarios/`. The folder names map to the assignment's numbering:
+**Requirements:** Python 3.10 or newer (developed on 3.12), numpy and pytest.
 
-| Assignment | Folder | Nodes | Roads (directed) | Responders | Incidents |
-|---|---|---|---|---|---|
-| Scenario 1 | `Scenarios/small` | 5 | 14 | 4 | 7 |
-| Scenario 2 | `Scenarios/medium` | 12 | 30 | 10 | 12 |
-| Scenario 3 | `Scenarios/large` | 26 | 60 | 10 | 20 |
-
-Each folder contains `city_graph.json`, `incidents.csv`, `responders.csv`, `road_reports.csv`,
-`observed_traffic.csv`, `road_probabilities.json` and `traffic_probabilities.json`
-(see [`Scenarios/README.md`](https://github.com/Manaci4466/Emergency-Response-System-Assignment/blob/main/Scenarios/README.md)). Any folder with the same files can be used.
-
-## 2. Installation
-
-Tested with Python 3.12. Only the standard library is used; `pytest` is needed for the tests.
-
-```
-python -m venv .venv
-# Linux / macOS:
+```bash
+# Linux / macOS
+python3 -m venv .venv
 source .venv/bin/activate
-# Windows (PowerShell):
-.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 
+# Windows (PowerShell)
+py -m venv .venv
+.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 ```
 
-## 3. Running
+**Generate the example day and run it** (writes to `output/Scenario1/`):
 
-```
-python run.py Scenarios/small
-```
-
-Console output:
-
-```
-small (policy csp, tau 0.5, unobserved traffic 1.0): 7/7 handled, 4 responders, avg response 112.8 s, deadlines met 28.6% -> output/small
-plan valid: 0 errors, 5 warnings
+```bash
+python generator/incident_generator.py --seed 42 --output data/Quickstart/Scenario1
+python run.py data/Quickstart/Scenario1
 ```
 
-The 5 warnings are the 5 incidents that are reached after their deadline (late help is still given).
+The same day, released directly by the generator instead of read from the CSV, gives the identical
+plan:
+
+```bash
+python run.py --generate --seed 42 --split training --day 0
+```
+
+Expected console output: `<copy from your own run in Phase 8>`.
+
+**Options:**
 
 | Option | Default | Meaning |
 |---|---|---|
-| `scenario` (positional) | – | scenario folder, e.g. `Scenarios/large` |
-| `--out DIR` | `output/<scenario name>` | where `plan.json` and `statistics.txt` are written |
-| `--tau T` | `0.5` | a road is unusable if P(Blocked) ≥ T; must be in (0, 1] |
-| `--policy csp\|greedy` | `csp` | the CSP solver, or the greedy baseline (incidents in id order, earliest arrival) |
-| `--unobserved-traffic M` | `1.0` | traffic multiplier for roads without traffic observations; must be ≥ 1 |
-| `--node-limit N` | `100000` | CSP search nodes per round; if hit, the best plan found so far is used and a warning is printed |
+| `--out DIR` | `output/<scenario name>` | Where `plan.json`, `moves.json` and `statistics.txt` are written |
+| `--policy csp\|greedy` | `csp` | The CSP allocator, or the greedy baseline |
+| `--reposition none\|tod\|persistence\|mlp` | `none` | Where idle responders wait: stay put (baseline), or follow a forecast (section 5) |
+| `--tick S` | `1` | How often (s) new incidents are released and pending incidents are retried |
+| `--reposition-interval S` | `300` | How often (s) idle responders are repositioned |
+| `--max-move S` | `900` | Repositioning trips longer than this are not made |
+| `--tau T` | `0.5` | A road is unusable if P(Blocked) ≥ T |
+| `--unobserved-traffic M` | `1.0` | Traffic multiplier for roads without traffic observations (≥ 1) |
+| `--node-limit N` | `100000` | CSP search nodes per round |
+| `--generate --seed --split --day` | | Release incidents from the generator instead of a folder |
 
-Exit code: `0` if the written plan is valid, `1` if the validator finds errors, `2` for invalid options.
+**Tests:**
 
-More examples:
-
+```bash
+pytest
 ```
-python run.py Scenarios/large --policy greedy --out output/large-greedy
-python run.py Scenarios/medium --tau 0.9
-python -m src.experiments          # all experiments -> results/experiments.md
-python -m pytest                   # all tests
+
+---
+
+## 2. Reproduce the results
+
+Generated days are not committed. These commands regenerate them exactly: the same seed, split, day
+index and demand scale give the same incidents.
+
+```bash
+# 1. Data: 96 training + 24 validation days (seed 42), 10 held-out evaluation days (seed 73)
+python generator/incident_generator.py --seed 42 --training 96 --validation 24 --output data/Scenarios
+python generator/incident_generator.py --seed 73 --evaluation 10 --output data/Evaluation
+
+# 2. Train the forecaster (training days for fitting, validation days for selection)
+python -m src.train_forecaster        # -> models/forecaster.json, results/forecast_training.csv
+
+# 3. Frozen evaluation on the evaluation days
+python -m src.evaluate                # -> results/eval_per_day.csv, results/eval.md, results/forecast_eval.md
 ```
+
+`models/forecaster.json` is committed. It contains the weights, the standardisation (fitted on
+training days only), the feature configuration, the chosen hyperparameters, the training seed and the
+names of the training and validation days. Step 3 therefore works without step 2.
+
+---
+
+## 3. Data
+
+- `generator/`: the provided package, **unchanged**: `incident_generator.py`, `demand_process.py`,
+  `city/` (the seven fixed city files, including `shifts.csv`) and the package `README.md`.
+- `data/`: generated days (git-ignored). Each scenario folder holds a copy of the city files plus
+  `incidents.csv`. `data/Scenarios/splits.csv` maps each folder to its split.
+- `Scenarios/small|medium|large`: the three Assignment 1 scenarios, kept as regression tests (see
+  `docs/a1/README_a1.md` for the naming). They have no `shifts.csv`, so every responder is always on
+  duty, and every incident needs one skill. The A2 code reproduces the A1 results on them exactly.
+
+`run.py` accepts any scenario folder with the seven A1 files plus an optional `shifts.csv`.
+
+---
 
 ## 4. Output files
 
-**`plan.json`**: a list of assignments with exactly the four keys from the assignment, sorted by time
-and then responder id. `time` is the simulation time (s) at which the responder **starts** the job.
+### plan.json
 
-```json
-[
-  {"responder_id": "R1", "incident_id": "I2", "path": ["N1", "H1", "N2"], "time": 0.0},
-  {"responder_id": "R2", "incident_id": "I4", "path": ["H1", "N2"], "time": 0.0}
-]
-```
+The same format as in Assignment 1: a list of `{responder_id, incident_id, path, time}`, sorted by
+`time`. A two-skill incident served by two responders produces **two entries** with the same
+`incident_id`, each with that responder's own path and start time.
 
-**`statistics.txt`** starts with the four required lines (small, CSP):
+- `time` (s) is when the responder leaves. It is never earlier than the incident's timestamp
+  (incidents are unknown before then), and it always falls inside one of the responder's shifts.
+- `path` starts where the responder is at that moment: its base at the start of a shift, the
+  previous incident, or the waiting node it was moved to.
 
-```
-System statistics:
+### moves.json
 
- * 7 incidents handled
- * 4 responders used
- * Average response time: 112.8 s
- * Deadlines met: 28.6%
-```
+The repositioning trips of idle responders: `{responder_id, path, time, arrival}`. This list is
+empty for `--reposition none`.
 
-followed by details (on time, Critical on time, priority-weighted missed, per-priority breakdown,
-late and unhandled incidents, the route-search heuristic used, node-limit warnings) and a
-"Definitions" block:
+### statistics.txt
 
-- **Units**: seconds; all times are absolute simulation times from t = 0.
-- **Incidents handled**: incidents with an assigned responder.
-- **Responders used**: distinct responders with at least one assignment.
-- **Average response time**: mean of (arrival − incident timestamp) over **handled** incidents only.
-- **Deadlines met**: on-time arrivals (arrival ≤ deadline) / **all** incidents; unhandled = missed.
-- **Priority-weighted missed**: Σ priority weights (Critical 8, High 4, Medium 2, Low 1) of late or
-  unhandled incidents.
-- All times are **expected** times under the probabilistic model, not observed ground truth.
+It starts with the four Assignment 1 statistics in the same format and with the same definitions:
+incidents handled, responders used, average response time, and deadlines met (over **all**
+incidents). Then it adds:
+
+- deadlines met for one-skill and for two-skill incidents;
+- a per-priority breakdown and the priority-weighted number of missed incidents;
+- incidents still unhandled at the end of the day;
+- overtime (work done after a shift ended);
+- team sizes;
+- the number of repositioning moves and their total travel time.
+
+Definitions:
+
+- **Response time** = team arrival − incident timestamp, where team arrival = the arrival of the last
+  team member that is needed (all skills on scene).
+- **On time** = team arrival ≤ deadline (an absolute time).
+- All times are **expected** times under the model (Bayesian road status + HMM traffic), as in A1.
+
+### results/
+
+These are the files the report uses, all written by scripts:
+
+| File | Contents |
+|---|---|
+| `baseline.md` and `baseline/` | The adapted A1 model without learning |
+| `forecast_training.csv` | Training and validation loss per epoch |
+| `forecast_eval.md` | Forecast accuracy of the four forecasters on validation and evaluation days |
+| `eval_per_day.csv` and `eval.md` | Evaluation per day and per policy, with paired differences against the baseline |
+
+---
 
 ## 5. How it works
 
 ```
-road_reports + weather ──► bayes.py ──► P(Open / Congested / Blocked) per directed road ─┐
-observed_traffic ────────► hmm.py ───► P(Low / Medium / High) per directed road ────────┤
-                                                                                        ▼
-                         cost_model.py: expected travel time per road (None if P(Blocked) ≥ tau)
-                                                                                        ▼
-incidents (by timestamp) ► simulator.py ─► allocation.py (CSP per round) ─► search.py (A*)
-                                                                                        ▼
-                                  run.py ─► plan.json + statistics.txt ─► validator.py
+road_reports + road_probabilities ─► Bayes net ─┐
+observed_traffic + traffic_probabilities ─► HMM ┼─► cost model ─► A* routes (cached for the day)
+city_graph ─────────────────────────────────────┘                        │
+                                                                         ▼
+generator / incidents.csv ─► release_until(t) ─► pending pool ─► CSP over teams (duty-aware) ─► plan.json
+responders + shifts.csv ───────────────────────────────────────────────┘         │
+released incidents ─► features ─► MLP forecast ─► repositioning of idle units ─► moves.json
+                                              statistics.txt + independent validator
 ```
 
-| Module | What it does | Course link |
+1. **Road and traffic models** (`bayes.py`, `hmm.py`, `cost_model.py`): unchanged from A1. Edge costs
+   are computed once per day, so A\* results are cached for the whole simulation.
+2. **Duty** (`duty.py`): a responder is on duty inside a shift [start, end). A job may only *start*
+   while the responder is on duty. It may run past the end of the shift, and that time is counted as
+   overtime. When a new shift starts, the responder is at its base.
+3. **Teams** (`allocation.py`): for an incident with skills K, the candidate teams are the minimal sets
+   of eligible responders whose capabilities cover K (no member that adds no skill). The team arrives
+   when its last member arrives, and every member stays until the work is done.
+4. **CSP** (`allocation.py`): one round per tick with pending incidents. Variables = pending incidents.
+   Values = candidate teams. Constraints: capability (coverage), duty, reachability, one job at a time
+   (queueing allowed). Deadlines are soft. The objective is lexicographic: (priority-weighted late,
+   total response time, total team size). Search uses backtracking, MRV, forward checking, and branch
+   and bound.
+5. **Releases** (`incident_source.py`, `simulator.py`): every tick the simulator calls
+   `release_until(t)` on the generator or on a CSV replay that follows the same rule. Released
+   incidents join a pending pool and are dispatched in the same second if possible. Otherwise they are
+   retried every tick. Assignments are committed immediately.
+6. **Forecaster** (`districts.py`, `features.py`, `mlp.py`, `train_forecaster.py`): the city is split
+   into a 3 × 2 grid of districts. Each skill counts as demand for the vehicle type that holds it most
+   often.
+   - Input (80 values): recent demand per (district, vehicle type) over the last 15, 30, 60 and
+     120 min, plus clock-time features. It uses only released incidents.
+   - Output (18 values): expected demand per (district, vehicle type) in the next 60 min.
+   - Network: 80 → H (ReLU) → 18, trained by mini-batch gradient descent on 0.5 · MSE with
+     backpropagation. The inputs are standardised on training days. Early stopping uses validation
+     days.
+7. **Repositioning** (`reposition.py`): every 300 s, the idle on-duty responders of each vehicle type
+   are spread over the districts in proportion to that type's forecast demand. A responder moves to
+   the most central node (the waiting node) of its target district only when the trip takes at most
+   900 s. The policies `tod` (time-of-day average) and `persistence` (last hour) use the same rule with
+   a non-learned forecast, which separates the value of *learning* from the value of *moving*.
+
+---
+
+## 6. Design decisions
+
+| # | Decision | Choice |
 |---|---|---|
-| `src/data_loader.py` | reads one scenario into typed dataclasses; checks probability rows, ids, weather consistency, observation numbering and value names at load time | – |
-| `src/bayes.py` | Weather → Status → {Citizen, Police, Sensor}; P(S \| w, reports) ∝ P(S\|w) · Π P(report\|S) by enumeration; weather summed out for unreported roads | Notes 6 |
-| `src/hmm.py` | forward algorithm (time elapse, observe, normalise), one prediction step to t = 0, stationary distribution | Notes 8 |
-| `src/cost_model.py` | time = distance/speed × status multiplier × traffic multiplier; unusable if P(Blocked) ≥ tau | – |
-| `src/search.py` | A\* graph search with a closed set, h = straight-line distance / fastest road speed; falls back to uniform-cost search if a road is shorter than the straight line | Notes 1 |
-| `src/allocation.py` | per-round CSP: backtracking, MRV, forward checking on deadlines, branch and bound on (priority-weighted late, total response time); greedy baseline | Notes 2 |
-| `src/simulator.py` | rounds by incident timestamp, no clairvoyance, assignments committed immediately | – |
-| `src/statistics.py` | the statistics and the `statistics.txt` text | – |
-| `src/validator.py` | independent plan check: reads only `plan.json` + raw files (never the planner's search or allocation code) | – |
-| `src/experiments.py` | sensitivity analyses and Monte Carlo robustness | Notes 6 (prior sampling) |
-| `tools/mutation_sweep.py` | injects 35 known bugs, one at a time, and checks the tests catch each one | – |
+| A1 | Road status, traffic, routing, soft deadlines, weights | Unchanged from Assignment 1 (`docs/a1/README_a1.md`, section 5) |
+| D1 | Multi-skill incident | A team covers all skills; team arrival = the last needed arrival; on time iff ≤ deadline |
+| D2 | Team size | Minimal covers only; size ≤ number of required skills |
+| D3 | CSP objective | (priority-weighted late, total response time, total team size), lexicographic |
+| D4 | On duty vs free | A job may only start on duty; overtime allowed and reported |
+| D5 | Shift change | The responder is at its base when its next shift starts |
+| D6 | Releases | Polled every 1 s; unassignable incidents stay pending and are retried |
+| D7 | Commitment | Immediate, with no pre-emption |
+| D8 | Route costs | Static for the day; A\* results cached |
+| D9 | Districts | A 3 × 2 grid over the city's bounding box; the waiting node is the most central node |
+| D10 | Learning decision | The forecast moves idle units every 300 s; no trips over 900 s; baseline = stay put |
+| D11 | Data | Seed 42: 96 training + 24 validation days; seed 73: 10 evaluation days; scale 1.0 |
+| D12 | No leakage | Released incidents + public data only; fitted on training days; frozen for evaluation |
 
-### Design decisions and assumptions
+---
 
-1. A road is unusable if P(Blocked) ≥ tau (0.5); otherwise the status multiplier is
-   (P(O)·1 + P(C)·1.5) / (P(O) + P(C)), the expected slowdown given that the road is passable.
-2. Roads without reports get the prior marginal over weather: Open 0.685, Congested 0.18,
-   Blocked 0.135 (multiplier ≈ 1.104).
-3. Traffic "now" = filtered HMM belief + one prediction step; road states are fixed for the whole run
-   (all evidence is available at t = 0).
-4. Traffic multipliers Low 1.0, Medium 1.25, High 1.5; the expected value over the belief is
-   multiplied with the status multiplier.
-5. Roads without traffic observations get traffic multiplier 1.0.
-6. Roads are directed: A→B and B→A never share reports or observations.
-7. Assignments are committed immediately (no re-planning when a later incident arrives).
-8. Busy responders can be queued; after a job a responder waits at the incident location.
-9. Deadlines are soft: late help is better than no help.
-10. Response time = arrival − incident timestamp.
+## 7. Repository layout
 
-Additional safeguards: the A\* heuristic uses the fastest road speed of the scenario and is replaced by
-h = 0 (uniform-cost search, with a warning) if any road is shorter than the straight line between its
-ends, because then h could overestimate. If the CSP hits its node limit before finding any complete
-plan for a round, that round falls back to the greedy plan, so no incident is silently dropped.
+| Path | Contents |
+|---|---|
+| `run.py` | Entry point (section 1) |
+| `generator/` | Provided package, unchanged |
+| `src/data_loader.py` | Reads and checks a scenario folder or the city (now with skills and shifts) |
+| `src/duty.py` | On-duty checks |
+| `src/bayes.py`, `hmm.py`, `cost_model.py`, `search.py` | A1 models, unchanged |
+| `src/allocation.py` | Teams, duty-aware CSP and greedy baseline, route cache |
+| `src/incident_source.py` | Generator and CSV release sources |
+| `src/simulator.py` | Online simulation: releases, pending pool, repositioning hook |
+| `src/statistics.py` | Statistics and the `statistics.txt` text |
+| `src/validator.py` | Independent plan validator (imports no planner code) |
+| `src/districts.py`, `features.py`, `mlp.py`, `train_forecaster.py`, `forecasters.py` | Deep learning component |
+| `src/reposition.py` | Repositioning rule |
+| `src/evaluate.py` | Frozen evaluation on held-out days |
+| `src/experiments.py` | A1 sensitivity analysis and Monte Carlo |
+| `models/forecaster.json` | The trained, frozen model |
+| `results/` | Outputs used in the report |
+| `tests/` | One test file per module |
+| `docs/a1/` | Assignment 1 report, README, prompt log and CLAUDE.md |
+| `report.md`, `PROMPTS.md`, `CLAUDE.md` | Report source, LLM prompt log, instructions given to the coding assistant |
 
-## 6. Testing
+---
 
-```
-python -m pytest                                                        # 110 passed, 1 skipped
-RUN_MUTATION_SWEEP=1 python -m pytest tests/test_mutation_sweep.py -s   # the slow overarching check
-python tools/mutation_sweep.py                                          # the same, as a script
-```
+## 8. Testing
 
-- **Hand-calculated values**: e.g. the Bayes posterior for small N1→N2 (0.014 / 0.459 / 0.527),
-  the classic umbrella HMM exactly with fractions (2/5 and likelihood 15/128), the stationary
-  traffic distribution (45, 49, 33)/127, the small t = 0 allocation (late weight 12 vs greedy 16).
-- **Differential testing**: A\* = uniform-cost search = an independent Floyd–Warshall in the test, on
-  every node pair; the CSP = exhaustive brute force on all three t = 0 rounds.
-- **Properties**: the heuristic is consistent for every goal, tau sets are nested, no clairvoyance
-  (changing a future incident never changes an earlier assignment).
-- **Validator fault injection**: 13 injected plan faults, each caught with exactly the expected error.
-- **Mutation sweep** (`tools/mutation_sweep.py`): 35 typical bugs across all modules (flipped CPTs,
-  off-by-one in the HMM, an inadmissible heuristic, no MRV, ignoring busy responders, clairvoyance,
-  wrong statistics denominators, a validator that forgets checks, ...). Each is applied to a temporary
-  copy of the project and the whole suite is run: **35 of 35 caught**.
+- **Regression:** the A1 scenarios give exactly the A1 results (single skill, no shifts).
+- **Exactness:** the CSP equals a brute force over all team combinations on small multi-skill rounds.
+- **Rules:** off-duty responders are never dispatched; a job may overrun a shift; a responder starts a
+  new shift at its base; no team contains a member that adds no skill.
+- **Releases:** CSV replay and the generator give the same plan; changing incidents after time T
+  never changes an assignment that starts before T (no clairvoyance).
+- **Validator fault injection:** a missing skill, an off-duty start, a start before the timestamp,
+  overlapping activities, a wrong path start after a shift or a move, a broken path, and a statistics
+  mismatch are each caught with the expected error.
+- **Learning:**
+  - gradients match finite differences;
+  - features never change when a future incident is added;
+  - the scaler is fitted on training days only;
+  - training is deterministic for a fixed seed;
+  - the model file is byte-identical before and after an evaluation run.
 
-## 7. Results
+Number of tests: `<fill in Phase 8>`.
 
-Committed runs (tau 0.5, default options) are in `results/<scenario>-<policy>/`; compare a fresh run
-with `diff output/small/plan.json results/small-csp/plan.json`. All times are expected seconds.
+---
 
-| Scenario | Policy | Handled | Responders used | Avg response (s) | Deadlines met | Priority-weighted missed | Critical on time |
-|---|---|---|---|---|---|---|---|
-| 1 (small) | CSP | 7/7 | 4 | 112.8 | 28.6% | 24 | 1/2 |
-| 1 (small) | greedy | 7/7 | 4 | 112.2 | 28.6% | 28 | 0/2 |
-| 2 (medium) | CSP | 12/12 | 8 | 34.6 | 91.7% | 4 | 6/6 |
-| 2 (medium) | greedy | 12/12 | 8 | 37.2 | 91.7% | 8 | 5/6 |
-| 3 (large) | CSP | 20/20 | 8 | 1319.2 | 65.0% | 36 | 5/8 |
-| 3 (large) | greedy | 20/20 | 8 | 1319.2 | 65.0% | 36 | 5/8 |
+## 9. Results
 
-The unweighted deadline percentage is the same for both policies, but the CSP keeps a Critical
-incident on time where greedy does not (small and medium). Small misses several deadlines by only
-1–5 s.
+`<Phase 8: copy the tables from results/forecast_eval.md and results/eval.md, with the file names.
+No conclusions here; those are in the report.>`
 
-`results/experiments.md` (regenerate with `python -m src.experiments`) contains:
+---
 
-- **tau** 0.1 / 0.5 / 0.6 / 0.9: 0.1 closes every unreported road and disconnects the maps;
-  0.6 opens the roads at P(Blocked) = 0.527; 0.9 reconnects medium, whose two halves are linked only
-  by N1↔N2 (P(Blocked) = 0.83).
-- **Assumptions**: treating unreported roads as open lifts small from 28.6% to 85.7%; the stationary
-  traffic multiplier for unobserved roads (×1.25 in medium) drops medium from 91.7% to 33.3%.
-- **Monte Carlo** (5000 sampled worlds, seed 2026): true road states and traffic levels are sampled
-  from the beliefs and the fixed plan is replayed. At least one planned route is blocked in 68% /
-  64% / 97% of worlds (small / medium / large). R1's route to the Critical I2 in small is blocked in
-  24.9% of worlds (analytically 1 − 0.865² = 25.2%). Raising tau to 0.6 doubles small's planned
-  deadlines met (28.6% → 57.1%) but not the sampled one (36.2% → 35.1%).
+## 10. Known limitations (by design)
 
-## 8. Limitations
-
-- All statistics are **expected** values under the model; a "valid" plan is valid under the believed
-  road states, not the true ones (see the Monte Carlo results).
-- Road states and traffic are estimated once at t = 0 and used for the whole simulation.
-- Assignments are never re-planned when a more urgent incident arrives later.
-- The CSP is optimal within one round, but the job order of a shared responder follows the search
-  order, so it is not exhaustive over all job orders (brute force agrees on all three t = 0 rounds).
-- Reports are assumed conditionally independent given the road status; the traffic and status
-  multipliers are chosen, not learned.
-
-## 9. Code documentation
-
-Every module, class and function has a docstring with Doxygen tags (`@brief`, `@param`, `@return`,
-`@exception`, `@note`); the theory behind each step (Notes 1, 2, 6 and 8) is in the
-module docstrings. `help(...)` in Python shows the same text. HTML documentation with call graphs is
-generated by [Doxygen](https://www.doxygen.nl) (1.9.1 or newer, plus Graphviz for the diagrams):
-
-```
-doxygen Doxyfile          # -> docs/html/index.html (this README is the main page)
-```
-
-Warnings are written to `docs/doxygen_warnings.txt`.
-
-## 10. Repository layout
-
-```
-run.py                     entry point
-src/                       data_loader, bayes, hmm, cost_model, search, allocation,
-                           simulator, statistics, validator, experiments
-tests/                     one test file per module + test_mutation_sweep.py (opt-in)
-tools/mutation_sweep.py    overarching mutation test
-Doxyfile, docs/             Doxygen configuration and generated HTML documentation
-Scenarios/                 small (1), medium (2), large (3)
-results/                   committed runs <scenario>-<policy>/ and experiments.md
-output/                    default output folder (git-ignored)
-report.md, PROMPTS.md      report and LLM prompt log
-requirements.txt, pyproject.toml
-```
+- **Expected, not real, times.** As in A1, plans are optimal for expected travel times; road states
+  and traffic do not change during the day.
+- **No pre-emption or re-planning.** A committed responder cannot be taken back for a more urgent
+  incident. A scarce two-skill responder (for example R5 or R10) can therefore be used for routine
+  work just before a critical incident that only it could serve alone.
+- **Moves are not interruptible.** A responder that is repositioning finishes its trip before it can
+  start a job.
+- **Coarse districts.** Six grid cells. Demand inside a district is not modelled.
+- **Forecast ≠ outcome.** The network is trained to predict demand, not to minimise lateness. A better
+  forecast does not guarantee better deadlines.
+- **Limited evaluation.** 10 evaluation days; see the report for the spread and the paired
+  comparison.
