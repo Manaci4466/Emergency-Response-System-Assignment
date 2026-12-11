@@ -70,6 +70,17 @@ def fit_scaler(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return x.mean(axis=0), np.where(std > 0, std, 1.0)
 
 
+def standardise(x_train: np.ndarray, x_val: np.ndarray
+                ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """@brief Standardise both sets with the scaler of the TRAINING samples only (no-leakage rule 3).
+    @param x_train Training inputs.
+    @param x_val Validation inputs.
+    @return (mean, std, standardised training inputs, standardised validation inputs).
+    """
+    mean, std = fit_scaler(x_train)  # TRAINING samples only
+    return mean, std, (x_train - mean) / std, (x_val - mean) / std
+
+
 def tod_table(names: list[str], data: Path = DATA) -> dict[str, list[float]]:
     """@brief tod baseline: mean target per sample time over the given (training) days.
     @param names Training day names.
@@ -101,8 +112,7 @@ def main() -> None:
     print(f"{len(days['training'])} training days, {len(days['validation'])} validation days")
     x_train, y_train = dataset(days["training"])
     x_val, y_val = dataset(days["validation"])
-    mean, std = fit_scaler(x_train)  # TRAINING samples only
-    xs, xv = (x_train - mean) / std, (x_val - mean) / std
+    mean, std, xs, xv = standardise(x_train, x_val)
     print(f"samples: training {len(xs)}, validation {len(xv)}; features {xs.shape[1]}")
 
     print("MLP grid (chosen on validation loss):")

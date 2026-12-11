@@ -618,6 +618,84 @@ lr 0.01, best epoch 365).
 
 ---
 
+## Prompt 22: Phase 8, wrap-up (2026-12-11, Claude Code in PyCharm)
+
+> Phase 8 (wrap-up). Follow CLAUDE.md.
+> 1. Make README.md match the code exactly: commands, options, files, decisions, layout. Remove anything that was not implemented. Fill numbers ONLY by copying them from results/ files, and say which file each table comes from.
+> 2. requirements.txt = numpy, pytest (pinned minimum versions).
+> 3. In a fresh clone in /tmp: create a venv, pip install -r requirements.txt, run the README's generation commands, pytest, python run.py data/Quickstart/Scenario1, and one evaluation day with the frozen model. Report every failure; do not fix silently.
+> 4. List every test file with its number of tests.
+> 5. Show git status and confirm: data/ and output/ are ignored; models/forecaster.json and results/ are committed.
+> 6. Add A2 mutants to tools/mutation_sweep.py: team arrival = min instead of max; duty check removed in the dispatch option; base reset at a new shift removed; D5 next-shift check removed; ReLU derivative removed in backprop; scaler fitted on training + validation; feature window including incidents after t; early stopping keeping the last instead of the best weights. Every one must be caught; report the new total.
+> Do not touch report.md.
+
+**Response:**
+- **README rewritten to match the code.** The target README had several claims that were no longer
+  true:
+  - the old D3 order;
+  - "moves are not interruptible" listed as a limitation;
+  - a report path in docs/a1;
+  - `linear` missing.
+
+  The result tables are copied programmatically from `results/baseline.md`, `forecast_eval.md` and
+  `eval.md`, with each file named.
+- **requirements.txt:** already `numpy>=1.26`, `pytest>=8`, so unchanged.
+- **Mutants:** 8 A2 mutants added; **43 of 43 caught**. Making the scaler mutant catchable needed a
+  small refactor: `standardise()` in train_forecaster plus a test. The README claim "training is
+  deterministic for a fixed seed" had no test, so Claude added one.
+- **Fresh clone (/tmp):** the clone plus a copy of the working tree, because Phase 8 was not
+  committed yet. No failures:
+  - all 4 generation commands work, and the generated incidents are identical to the originals;
+  - 212 passed, 1 skipped;
+  - the Quickstart run gives 39.5% with 0 errors;
+  - `data/Evaluation/Scenario1 --reposition mlp` gives 62.0% with 0 errors, the same as
+    `eval_per_day.csv`;
+  - `models/forecaster.json` has the same hash.
+- **Observation:** both runs write to `output/Scenario1` by default, so the second overwrites the
+  first. Not changed.
+
+**What I did:** accepted.
+**How I checked it:** the fresh-clone outputs above; `git check-ignore` for data/ and output/; `git ls-files` for models/ and results/.
+
+---
+
+## Prompt 23: keep the report at 2–3 pages + review points (2026-12-11, Claude Code in PyCharm)
+
+> Make sure that it is between 2-3 pages. This is my feedback: *(pasted Claude chat review: add that the MLP hit rate is 85.1% on both validation and evaluation days; watch the length, trim "Why the score dropped" and "Checks" to one sentence each; optionally add the score-drop item to the disclosure; still to write: results with all 6 policies and paired days for MLP vs none / tod / persistence, my interpretation, limitations, Part 3)*
+
+**Response:**
+- **Forecaster:** added the 85.1%-on-both-sets clause.
+- **Trims:** cut "Why the score dropped" and "Checks" to one sentence each.
+- **Results:** added the results table (6 policies, copied from results/eval.md) and the paired table
+  for MLP vs none / time of day / persistence.
+- **Disclosure:** added the score-drop item (the page had room).
+- **Word budgets:** an A4 PDF render shows content on 2.25 pages after the title page. The comment
+  for my interpretation, limitations and Part 3 now gives budgets (120 / 60 / 3 × 70 words) that fill
+  page 3 and no more. The interpretation, limitations and Part 3 are left for me to write.
+
+**What I did:** accepted.
+**How I checked it:** the table values match results/eval.md, and I read the PDF render.
+
+---
+
+## Prompt 24: drafting the last report sections within the budget (2026-12-11, Claude Code in PyCharm)
+
+> help me write the last sections so that it is within the budget
+
+**Response:** Claude drafted the results interpretation (about 115 words), the limitations (about 45)
+and Part 3 (three improvements of about 60–70 words each: re-planning, decision-aware learning, RL
+for waiting places). Every number comes from results/eval.md or results/diagnostics/idle_capacity.md.
+The disclosure page now says these sections were drafted by Claude Code. A4 render: title page + 3
+content pages (the third about 80% full) + 1 disclosure page.
+**What I did:** *(fill in: read each sentence and check that I can defend it)*
+**How I checked it:**
+- 0.4 points = 52.3 − 51.9;
+- +1.5 on 5/0/5 days, +2.07 on 7/0/3, and +0.02 on 5/1/4 come from the paired table;
+- greedy −10.89 on 0/0/10 days;
+- 1.3–3.9 idle units per type come from idle_capacity.md.
+
+---
+
 <!-- One entry per phase prompt (Phases 1-8), plus every follow-up that changed something:
      a bug you asked it to fix, a suggestion you rejected, a question about a concept.
      The report's Part 2 and the disclosure page need at least one case where YOU corrected

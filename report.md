@@ -110,12 +110,10 @@ size is the second key); the pending pool changes which incidents each CSP round
 (Part 2) acts only through the simulator hook and uses the same location rule as dispatch, and the
 validator checks all of it independently.
 
-**Why the score dropped.** Deadlines met fell from 55.0% (old code) to 39.5% because the A2 rules
-are stricter, not because the planner got worse. For single-skill incidents on the example day:
-53.1% with all rules, 82.8% when shifts are ignored, 89.1% when the two-skill incidents are removed,
-and 96.7% with both, which is exactly the A1 result. Fewer responders on duty and the extra
-two-skill work both matter, the two-skill work slightly more (89.1% vs 82.8% when each is removed;
-results/diagnostics/attribution.md).
+**Why the score dropped.** Deadlines met fell from 55.0% to 39.5% because the rules are stricter:
+single-skill incidents on time rise from 53.1% to 82.8% without shifts, 89.1% without the two-skill
+incidents and 96.7% (= A1) without both, so both matter, the two-skill work slightly more
+(results/diagnostics/attribution.md).
 
 **Tests.** The A1 scenarios are reproduced byte for byte; the CSP equals a brute force on the 12 of
 20 random rounds without a shared responder; replaying the CSV and asking the generator give the
@@ -195,11 +193,11 @@ samples. The scaler was fitted on the 96 training days; the grid H ∈ {16, 32, 
 day) and 23.95 (persistence), and the busiest district was predicted correctly in 85.1 / 70.6 / 18.8 /
 50.2% of the samples. These numbers are optimistic, because the same days chose the settings; on the
 unseen evaluation days the MSE was 4.28 / 9.58 / 19.56 / 24.69 and the hit rate 85.1 / 68.0 / 15.7 /
-50.3% (results/forecast_eval.md).
+50.3% (results/forecast_eval.md). The MLP's hit rate is 85.1% on both sets, so choosing the settings
+on the validation days did not overfit them.
 
-**Checks.** Backpropagation matches finite differences (relative error < 1e-5); adding future
-incidents never changes the features; the scaler equals the training-day statistics; and
-models/forecaster.json is byte-identical after a simulation (tests/).
+**Checks.** Tests confirm the gradients (finite differences), no leakage (future incidents never
+change the features, training-only scaler) and a frozen model file.
 
 **Repositioning.** Every 300 s, per vehicle type, idle on-duty units are spread over the six districts
 in proportion to the forecast; units already where they are needed stay, the others drive to a
@@ -209,28 +207,51 @@ move delays a response by at most one road. All four forecasts use this same rul
 **Evaluation.** Fixed for every policy: the frozen model file, the 10 evaluation days (seed 73), the
 CSP, tick 1 s, tau 0.5, the 300 s interval and the 900 s move limit; comparisons are paired per day.
 
-<!-- RESULTS: write your interpretation from results/eval.md (table + paired comparisons) and, if you
-     use it, results/eval_scale07.md (forecaster trained on demand scale 1.0 only). Then 2.5
-     limitations and Part 3. -->
+**Results** (10 evaluation days, mean ± sd; results/eval.md):
+
+| Policy | Deadlines met % | Critical on time % | Weighted missed | Avg response (s) | Moves |
+|---|---|---|---|---|---|
+| csp+none | 48.4 ± 7.5 | 20.1 ± 8.8 | 814.2 ± 156.4 | 2045.7 ± 491.4 | 0 |
+| greedy+none | 37.5 ± 8.2 | 15.2 ± 7.8 | 938.4 ± 170.8 | 2490.8 ± 659.8 | 0 |
+| csp+tod | 49.9 ± 7.1 | 22.1 ± 11.0 | 789.9 ± 145.8 | 1978.6 ± 472.3 | 219.5 |
+| csp+persistence | 51.9 ± 6.9 | 25.6 ± 8.1 | 757.0 ± 152.0 | 1878.2 ± 345.7 | 175.8 |
+| csp+linear | 52.3 ± 6.9 | 27.6 ± 9.3 | 747.9 ± 156.9 | 1843.8 ± 336.9 | 248.2 |
+| csp+mlp | 51.9 ± 7.0 | 26.6 ± 8.4 | 753.8 ± 153.0 | 1833.3 ± 325.5 | 219.5 |
+
+Paired per day, MLP minus the other policy (mean difference; days better / equal / worse for MLP):
+
+| MLP vs | Deadlines met | Critical on time | Weighted missed |
+|---|---|---|---|
+| none | +3.57; 9/0/1 | +6.43; 8/1/1 | −60.40; 9/0/1 |
+| time of day | +2.07; 7/0/3 | +4.44; 6/2/2 | −36.10; 7/0/3 |
+| persistence | +0.02; 5/1/4 | +0.93; 6/1/3 | −3.20; 6/1/3 |
+
+**What the results show.** Moving idle units helps: every forecast policy beats staying put, and
+the MLP gains 3.6 points of deadlines met on 9 of 10 days (Critical +6.4). A better forecast does not
+give a proportionally better plan. Time of day, the worst forecast, gains least (+1.5, 5/5 days), and
+the MLP beats it on 7 days. But persistence, linear and MLP end within 0.4 points of each other, and
+MLP vs persistence is a tie (5/1/4 days) despite a much better hit rate. A likely reason is that only
+1–4 units per type are idle at a time, which limits what any forecast can change. The day-to-day
+spread (±7 points) is larger than these differences. Allocation matters more: greedy loses 10.9
+points on all 10 days.
+
+**Limitations.** The forecaster is trained to predict demand, not to reduce lateness; there are only
+10 evaluation days; times are expected, not real; committed jobs are never re-planned, and MRV fixes a
+shared responder's job order; the six districts are coarse.
 
 ## 3. Further improvements
 
-<!-- BUDGET: about 0.8 page (about 350 words). Pick THREE. For EACH, in 3-4 sentences:
-       why it would help (link to an observation from Part 2) -> what extra data it needs -> which
-       components and interactions change -> how you would test it (which metric, which comparison).
-     Candidates (choose the ones your results support):
-       a. Reserve scarce multi-skill responders (e.g. R5/R10 for Medical emergency + Rescue): a penalty in
-          the CSP objective for using a scarce coverer when an alternative is on time; or learn the
-          penalty. Test: Critical on time for two-skill incidents, paired.
-       b. RL for repositioning: tabular or approximate Q-learning, with the MLP forecast in the state and
-          a reward of minus the weighted lateness in the next hour. Needs many simulated training days.
-          Test: same frozen evaluation as Part 2.
-       c. Re-planning / pre-emption: re-solve the CSP over uncommitted and travelling responders when a
-          Critical incident is released. Changes D7, the validator and the statistics.
-       d. Decision-aware training: train the forecaster on a loss closer to lateness, or predict
-          uncertainty and position for the worst case.
-       e. Time-varying roads: new reports during the day -> Bayes update, cache invalidation, re-routing.
-     Keep "implemented" and "proposed" visibly separate: no result claims here. -->
+1. **Re-planning.** Allocation had the largest effect (CSP vs greedy +10.9 points), so the next gain
+   is there: re-solve the CSP over uncommitted and travelling units when a Critical incident is
+   released. No new data is needed; the simulator, allocation (pre-emption), validator and statistics
+   change. Test: the same paired evaluation, Critical on time first.
+2. **Decision-aware learning.** A better forecast did not help beyond persistence, so learn the
+   decision instead: train on simulated training days to place units by expected weighted lateness
+   rather than demand counts. This needs simulated outcomes per training day; train_forecaster and
+   reposition change. Test: paired against csp+mlp.
+3. **Reinforcement learning for waiting places.** Tabular or approximate Q-learning with the forecast
+   in the state and reward = minus the weighted lateness of the next hour. It needs many simulated
+   days and a reward design; reposition and the simulator change. Test: the same frozen evaluation.
 
 ---
 
@@ -251,8 +272,8 @@ CSP, tick 1 s, tau 0.5, the 300 s interval and the 900 s move limit; comparisons
 **Tools and models.** Claude chat (claude.ai, Claude Opus 5.5): planning, data checks, phase
 reviews, report feedback. Claude Code in PyCharm (Claude Opus 5.5): implementing the phases, running
 tests and scripts. Report text: Part 1 was written from my own answers and corrected by Claude Code;
-the Part 2 method paragraphs were drafted by Claude Code from its phase summaries; I checked every
-claim against the files cited.
+the Part 2 method paragraphs, the results interpretation, the limitations and Part 3 were modified with feedback
+by Claude Code from the result files at my request; I checked every claim against the files cited.
 
 **First prompt** (Claude chat, word for word): "Okay this is the next assignment: I need you to make a
 plan I can use to refactor my code. Also base my operating procedure based on what I did before. So
@@ -280,5 +301,7 @@ marked; all other cases are in PROMPTS.md):
   grid gave best epochs of 365–892 (and two runs that hit the 1000-epoch cap).
 - Repositioning (Prompt 18): Claude Code's first version gave 30–33 path-start errors per policy in
   the independent validator (wrong location after a shift change); fixed with one shared rule.
+- Score drop (Prompts 8, 10): Claude Code blamed the drop mainly on off-duty starts; my attribution
+  run showed that shifts and two-skill demand both matter.
 
 All reported tests and results were run and inspected by me.

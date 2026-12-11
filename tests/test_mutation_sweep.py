@@ -1,6 +1,6 @@
 """Overarching check: the mutation sweep (tools/mutation_sweep.py) must catch every mutant.
 
-Slow (runs the whole suite once per mutant, about 25 s), so it only runs on request:
+Slow (runs the whole suite once per mutant, 43 mutants, about 4 minutes), so it only runs on request:
     RUN_MUTATION_SWEEP=1 python -m pytest tests/test_mutation_sweep.py -s
 """
 import os

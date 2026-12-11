@@ -62,3 +62,12 @@ def test_early_stopping_keeps_the_best_epoch() -> None:
     assert res.best_epoch == 1 + int(np.argmin(losses))
     assert len(res.history) == res.best_epoch + 5  # stopped after 5 epochs without improvement
     assert abs(res.model.loss(xv, yv) - min(losses)) < 1e-12  # the BEST weights were kept
+
+
+def test_training_is_deterministic_for_a_fixed_seed() -> None:
+    rng = np.random.default_rng(6)
+    x, y = rng.normal(size=(100, 8)), rng.normal(size=(100, 3))
+    runs = [train(MLP.create(8, 16, 3, seed=11), x, y, x, y, learning_rate=0.01, seed=11, max_epochs=20)
+            for _ in range(2)]
+    assert runs[0].history == runs[1].history
+    assert all(np.array_equal(a, b) for (a, _), (b, _) in zip(runs[0].model.layers, runs[1].model.layers))

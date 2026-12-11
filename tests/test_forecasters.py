@@ -60,3 +60,11 @@ def test_saved_scaler_matches_the_training_days() -> None:
     x, _ = dataset(data["training_days"][:96])
     mean, std = fit_scaler(x)
     assert np.allclose(mean, data["scaler"]["mean"]) and np.allclose(std, data["scaler"]["std"])
+
+
+def test_standardise_uses_training_rows_only() -> None:
+    from src.train_forecaster import standardise
+    x_train, x_val = np.array([[0.0], [2.0]]), np.array([[100.0], [300.0]])
+    mean, std, xs, xv = standardise(x_train, x_val)
+    assert mean.tolist() == [1.0] and std.tolist() == [1.0]  # validation rows play no part
+    assert xs.ravel().tolist() == [-1.0, 1.0] and xv.ravel().tolist() == [99.0, 299.0]
