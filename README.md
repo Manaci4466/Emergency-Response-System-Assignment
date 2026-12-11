@@ -44,38 +44,38 @@ py -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-**Generate the example day and run it** (writes to `output/Scenario1/`):
+**Generate the example day and run it** (writes to `output/quickstart/`):
 
 ```bash
 python generator/incident_generator.py --seed 42 --output data/Quickstart/Scenario1
-python run.py data/Quickstart/Scenario1
+python run.py data/Quickstart/Scenario1 --out output/quickstart
 ```
 
 Expected console output:
 
 ```
-Scenario1 (policy csp, tau 0.5, unobserved traffic 1.0): 414/420 handled, 30 responders, avg response 2403.4 s, deadlines met 39.5% -> output/Scenario1
+Scenario1 (policy csp, tau 0.5, unobserved traffic 1.0): 414/420 handled, 30 responders, avg response 2403.4 s, deadlines met 39.5% -> output/quickstart
 plan valid: 0 errors, 254 warnings
 ```
 
 The same day, released directly by the generator instead of read from the CSV, gives the identical
-plan (written to `output/generated-training-42-0/`):
+plan:
 
 ```bash
-python run.py --generate --seed 42 --split training --day 0
+python run.py --generate --seed 42 --split training --day 0 --out output/quickstart-generated
 ```
 
 With repositioning driven by the trained forecaster:
 
 ```bash
-python run.py data/Quickstart/Scenario1 --reposition mlp
+python run.py data/Quickstart/Scenario1 --reposition mlp --out output/quickstart-mlp
 ```
 
 **Options:**
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--out DIR` | `output/<folder name>` or `output/generated-<split>-<seed>-<day>` | Where `plan.json`, `moves.json` and `statistics.txt` are written |
+| `--out DIR` | `output/<folder name>` or `output/generated-<split>-<seed>-<day>` | Where `plan.json`, `moves.json` and `statistics.txt` are written. Folders in `data/Scenarios` and `data/Evaluation` share names (`Scenario1`, ...), so pass `--out` to keep runs apart |
 | `--policy csp\|greedy` | `csp` | The CSP allocator, or the greedy baseline |
 | `--reposition none\|tod\|persistence\|linear\|mlp` | `none` | Where idle responders wait: stay put (baseline), or follow a forecast (section 5). Needs an A2 city |
 | `--tick S` | `1` | How often (s) new incidents are released and pending incidents are retried |

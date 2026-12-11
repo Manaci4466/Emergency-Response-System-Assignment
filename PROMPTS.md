@@ -696,6 +696,25 @@ content pages (the third about 80% full) + 1 disclosure page.
 
 ---
 
+## Prompt 25: output folder clash, final PDF, commit (2026-12-11, Claude Code in PyCharm)
+
+> Output folder clash (small). Both data/Quickstart/Scenario1 and data/Evaluation/Scenario1 default to output/Scenario1, so the second run overwrites the first. Have Claude Code use --out in the README examples. That takes one minute.
+>
+> Only after the report is final: export the PDF, check it's at most 4 + 1 pages, then: commit and all that
+
+**Response:**
+- **README:** the run examples now use `--out` (output/quickstart, output/quickstart-generated,
+  output/quickstart-mlp). The `--out` option row explains the name clash.
+- **report.md:** the skeleton guidance comments were removed, as the skeleton asks before exporting.
+- **report.pdf:** exported as A4, 5 pages = title + 3 content pages + 1 disclosure page (≤ 4 + 1).
+- **Git:** tests run, then Phase 8 committed on its branch, merged into main, tagged `a2-submission`,
+  and pushed.
+
+**What I did:** accepted.
+**How I checked it:** the page count of report.pdf; pytest before the commit.
+
+---
+
 <!-- One entry per phase prompt (Phases 1-8), plus every follow-up that changed something:
      a bug you asked it to fix, a suggestion you rejected, a question about a concept.
      The report's Part 2 and the disclosure page need at least one case where YOU corrected
