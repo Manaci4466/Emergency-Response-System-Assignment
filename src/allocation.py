@@ -46,6 +46,20 @@ NO_PLAN: Objective = (math.inf, 0, math.inf)  # worse than any real plan (late w
 
 
 @dataclass(frozen=True)
+class MoveInfo:
+    """@brief A repositioning move in progress (D10), so that a dispatch can interrupt it.
+
+    @par Fields
+    - path: the move's route, from where the unit was to the waiting node.
+    - times: the time at which the unit reaches each node of path (times[0] = the move's start).
+    - index: position of the move in the simulation's moves list (to shorten it when interrupted).
+    """
+    path: tuple[str, ...]
+    times: tuple[float, ...]
+    index: int
+
+
+@dataclass(frozen=True)
 class ResponderState:
     """@brief Where a responder is and when it can start its next job.
 
@@ -53,9 +67,12 @@ class ResponderState:
     - location: node id (start location, or the location of its last incident).
     - free_at: absolute time (s) at which the responder can start a new job; also the end of its
       last activity, which D5 compares with the start of the shift a new job falls in.
+    - move: the repositioning move that put it here (location = waiting node, free_at = arrival),
+      or None. While now < free_at the move is still under way and can be interrupted (D10).
     """
     location: str
     free_at: float  # absolute time (s) at which the responder can start a new job
+    move: MoveInfo | None = None  # set while a repositioning move is (or was last) under way
 
 
 @dataclass(frozen=True)
@@ -117,6 +134,22 @@ def id_key(identifier: str) -> tuple[str, int]:
     """
     m = re.fullmatch(r"(\D*)(\d+)", identifier)
     return (m.group(1), int(m.group(2))) if m else (identifier, 0)
+
+
+def location_at(scenario: Scenario, base: str, rid: str, st: ResponderState, t: float) -> str:
+    """@brief Where a responder that is not moving is at time t (shared by dispatch and repositioning).
+
+    D5: if t lies in a shift that began after the responder's last activity ended (free_at), it is
+    back at its base; otherwise it is where its last job or move ended.
+    @param scenario The scenario (shifts).
+    @param base The responder's start_location.
+    @param rid Responder id.
+    @param st Its state.
+    @param t Time (s).
+    @return Node id.
+    """
+    shift = shift_containing(scenario.shifts, rid, t)
+    return base if shift is not None and shift[0] > st.free_at else st.location
 
 
 def initial_states(scenario: Scenario) -> dict[str, ResponderState]:
@@ -251,17 +284,25 @@ class _Planner:
 
         start = max(now, free_at) (queueing); allowed only if start lies inside a shift (D4). If that
         shift began after the responder's last activity (free_at), it starts from its base (D5),
-        otherwise from where it is. arrival = start + A* time.
+        otherwise from where it is. A unit that is still MOVING starts from the next node on its move
+        path, at the time it reaches that node (D10). arrival = start + A* time.
         @param inc The incident.
         @param rid The responder id.
         @param st The responder's current state in this branch.
         @return The DispatchOption, or None if off duty at the start or unable to reach the incident.
         """
-        start = max(self.now, st.free_at)  # wait until the responder is free (queueing)
-        shift = shift_containing(self.scenario.shifts, rid, start)
-        if shift is None:  # D4: a job may only START while the responder is on duty
-            return None
-        location = self.base[rid] if shift[0] > st.free_at else st.location  # D5: new shift -> base
+        if st.move is not None and self.now < st.free_at:
+            # D10: interrupt the move: leave from the NEXT node on the move path, when it gets there.
+            k = next(i for i, tm in enumerate(st.move.times) if tm >= self.now)
+            start, location = st.move.times[k], st.move.path[k]
+            if shift_containing(self.scenario.shifts, rid, start) is None:
+                return None
+        else:
+            start = max(self.now, st.free_at)  # wait until the responder is free (queueing)
+            shift = shift_containing(self.scenario.shifts, rid, start)
+            if shift is None:  # D4: a job may only START while the responder is on duty
+                return None
+            location = location_at(self.scenario, self.base[rid], rid, st, start)  # D5: new shift -> base
         r = self.routes.route(location, inc.location)
         if r is None:
             return None

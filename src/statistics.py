@@ -163,7 +163,7 @@ def compute_day_statistics(
     @param unhandled Incidents still pending at the end of the day.
     @param shifts Responder shifts (for overtime).
     @param rounds RoundStats of the simulation (fields incident_ids and shared_responder are used).
-    @param moves Repositioning moves (objects with start and arrival; empty until Phase 6).
+    @param moves Repositioning moves as in moves.json (dicts with time and arrival).
     @return The DayStatistics.
     """
     arrival = _team_arrivals(assignments)
@@ -184,7 +184,7 @@ def compute_day_statistics(
         overtime=overtime,
         team_sizes=dict(sorted(team_sizes.items())),
         moves=len(moves),
-        move_time=sum(m.arrival - m.start for m in moves),
+        move_time=sum(m["arrival"] - m["time"] for m in moves),
         rounds=len(rounds),
         rounds_multi=sum(1 for r in rounds if len(r.incident_ids) >= 2),
         rounds_shared=sum(1 for r in rounds if r.shared_responder),

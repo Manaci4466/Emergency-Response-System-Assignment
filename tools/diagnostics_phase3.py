@@ -222,13 +222,13 @@ def idle_capacity(days: list[Path], variants: list[str]) -> list[str]:
             vtype = {r.id: r.type for r in s.responders}
             types_ = sorted(set(vtype.values()))
 
-            def hook(t, states, routes, s=s, vtype=vtype, types_=types_):
+            def hook(t, states, released, routes, s=s, vtype=vtype, types_=types_):
                 count = Counter(vtype[rid] for rid, st in states.items()
                                 if on_duty(s.shifts, rid, t) and st.free_at <= t)
                 for ty in types_:
                     samples[ty].append(count[ty])
                     blocks[(ty, min(int(t // 7200), 5))].append(count[ty])
-                return states, []  # observe only: states unchanged, no moves
+                return []  # observe only: no moves
 
             run(s, v, hook)
         types_all = sorted(samples)

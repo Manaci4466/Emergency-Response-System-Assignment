@@ -163,6 +163,18 @@ catches 8 injected fault types, including an off-duty start, which the old valid
        for lateness; moves cannot be interrupted; coarse districts; 10 evaluation days; anything that
        went wrong during the build (e.g. overfitting before early stopping). -->
 
+**Forecaster.** A numpy MLP (80 inputs → 64 ReLU units → 18 outputs), trained with the quadratic
+loss, backpropagation and mini-batch gradient descent. Inputs: released incidents per district and
+vehicle type over the last 15–120 min, plus the clock; target: the next hour's counts. The scaler was
+fitted on the 96 training days; H, learning rate (0.01) and stopping epoch (365) were chosen on the 24
+validation days, where the MSE was 3.90 vs 9.13 (linear), 19.40 (time of day) and 23.95
+(persistence) (results/forecast_eval.md).
+
+**Repositioning.** Every 300 s, per vehicle type, idle on-duty units are spread over the six districts
+in proportion to the forecast; units already where they are needed stay, the others drive to a
+waiting node if the trip is at most 900 s. A dispatch during a move starts from the next node, so a
+move delays a response by at most one road. All four forecasts use this same rule.
+
 ## 3. Further improvements
 
 <!-- BUDGET: about 0.8 page (about 350 words). Pick THREE. For EACH, in 3-4 sentences:
@@ -222,3 +234,8 @@ mine; the suggestions came from Claude chat or Claude Code, as marked.
 - Test expectations (Prompt 14): two hand-computed values in Claude Code's new tests were wrong (a
   feature window count, too few epochs for a toy MLP). The test run caught both, and only the tests
   were corrected.
+- Part 2 Forecaster and Repositioning paragraphs (Prompt 19): shortened from Claude Code's
+  SUGGESTION sentences; I checked each number against results/forecast_eval.md and the code.
+- Repositioning (Prompt 18): Claude Code's first version moved units from their last job location
+  after a shift change instead of from their base; the independent validator reported 30–33
+  path_start errors, and the fix was one location rule shared by dispatch and repositioning.

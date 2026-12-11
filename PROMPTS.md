@@ -506,6 +506,63 @@ to the Phase 6 and Phase 7 build steps (5 policies: none, tod, persistence, line
 
 ---
 
+## Prompt 18: Phase 6, repositioning driven by the forecast (2026-12-11, Claude Code in PyCharm)
+
+> Phase 6 (repositioning driven by the forecast). Follow CLAUDE.md, D10. Explain the plan in at most 5 lines first.
+> 1. src/reposition.py: every reposition_interval (default 300 s) the simulator calls reposition(t, states, released, forecaster). For each vehicle type: idle units = on duty, free (free_at <= t) and not moving. That type's 6 predicted district counts become target numbers of idle units per district (proportional, largest-remainder rounding). Units are matched to districts greedily by travel time; a unit already in a target district keeps its place. A unit moves only if its target district differs from its current one and the trip to the waiting node takes <= max_move (default 900 s). A move sets location = waiting node and free_at = arrival, but it can be interrupted: a unit dispatched during a move starts from the next node on its move path, at the time it reaches that node, and moves.json records the shortened move.
+> 2. run.py --reposition none|tod|persistence|mlp, plus --reposition-interval and --max-move. All four use the SAME rule and only the forecaster differs.
+> 3. moves.json logs every move (responder_id, path, time, arrival). The Phase 4 validator already checks moves; add a fault test for an overlapping move if it is missing.
+> 4. Tests: (a) a busy, off-duty or moving unit never moves; (b) with a forecaster that puts all demand in district k, idle units within max_move end up in district k; (c) the forecaster only ever receives released incidents (check with a test double); (d) models/forecaster.json is byte-identical before and after a simulation.
+> End with: pytest output, run.py output for all four policies on data/Quickstart/Scenario1 (0 validator errors each), runtime per day per policy, a 5-line summary, SUGGESTION sentences.
+
+**Response:**
+- **New `src/reposition.py`:** the largest-remainder targets, "stay if your district needs you",
+  then greedy matching by travel time, and the max_move limit.
+- **Allocation:** `ResponderState.move` (`MoveInfo`) records a move under way. The single
+  dispatch-option function starts a moving unit from the next node of its move, and a shared
+  `location_at` helper holds the D5 base rule.
+- **Simulator:** applies the moves and shortens a move when a dispatch interrupts it (a move cut
+  before it left its first node is dropped).
+- **run.py:** `--reposition none|tod|persistence|linear|mlp` (linear as agreed in Prompt 17) and
+  `--max-move`.
+- **Tests:** (a)–(d), largest remainder, dispatch during a move, a validator fault for an overlapping
+  move, and a full day with mlp checked by the validator.
+- **Results on Quickstart (0 validator errors each):**
+
+  | Policy | Deadlines met | Moves |
+  |---|---|---|
+  | none | 39.5% | 0 |
+  | tod | 42.4% | 176 |
+  | persistence | 43.1% | 160 |
+  | linear | 42.4% | 225 |
+  | mlp | 44.8% | 209 (43 interrupted) |
+
+- **Runtime:** 0.8 s (none) to 1.6 s per day.
+
+**What I did:** *(fill in)*
+
+**How I checked it:**
+- pytest: 208 passed, 1 skipped. The mutation sweep catches 35/35 mutants.
+- The first run with repositioning gave 30–33 `path_start` errors from the independent validator. The
+  repositioning rule used a unit's last job location after a shift change instead of its base (D5).
+  Claude fixed this with one shared location helper; afterwards all five policies have 0 errors.
+- A test expectation for largest-remainder rounding was wrong; the code was right.
+
+---
+
+## Prompt 19: Phase 5 and Phase 6 sentences into the report (2026-12-11, Claude Code in PyCharm)
+
+> add the suggestion in the report and keep it short also the on e of phase 5
+
+**Response:** Claude added shortened versions of the Phase 5 and Phase 6 SUGGESTIONs to Part 2 of
+`report.md`, under the headings **Forecaster** and **Repositioning**, and noted this in the
+disclosure list.
+**What I did:** accepted; *(check that I can explain every sentence, as for Part 1)*
+**How I checked it:** the numbers match results/forecast_eval.md and models/forecaster.json (H 64,
+lr 0.01, best epoch 365).
+
+---
+
 <!-- One entry per phase prompt (Phases 1-8), plus every follow-up that changed something:
      a bug you asked it to fix, a suggestion you rejected, a question about a concept.
      The report's Part 2 and the disclosure page need at least one case where YOU corrected

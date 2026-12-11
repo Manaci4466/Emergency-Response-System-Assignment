@@ -179,7 +179,7 @@ def test_branch_and_bound_improves_on_first_solution() -> None:
 import random
 from itertools import combinations
 
-from src.allocation import RouteCache, ResponderState, minimal_covers
+from src.allocation import MoveInfo, RouteCache, ResponderState, minimal_covers
 from src.data_loader import Scenario, load_city
 
 CITY = Path(__file__).resolve().parent.parent / "generator" / "city"
@@ -461,3 +461,20 @@ def test_member_never_works_into_its_next_shift() -> None:
         for a in allocate(s, A2_COSTS, now, incidents, states)[0]:
             nxt = next_shift_start(A2.shifts, a.responder_id, a.start)
             assert nxt is None or a.finish < nxt
+
+
+def test_dispatch_during_a_move_starts_at_the_next_node() -> None:
+    """D10: a unit moving along A->B->C leaves for the incident from the next node, when it gets there."""
+    r4 = responder("R4")
+    path, travel = RouteCache(A2, A2_COSTS).route(r4.start_location, "N50")
+    assert len(path) >= 3
+    cache = RouteCache(A2, A2_COSTS)
+    times = [100.0]
+    for a, b in zip(path, path[1:]):
+        times.append(times[-1] + A2_COSTS[(a, b)].cost)
+    moving = ResponderState(path[-1], times[-1], MoveInfo(tuple(path), tuple(times), 0))
+    now = (times[0] + times[1]) / 2  # between the first and the second node
+    skill = sorted(r4.capabilities)[0]
+    inc = Incident("I1", "N80", "Low", now + 5000, skill, now, 100.0)
+    (a,), _, _, _ = allocate(sub_city({"R4"}), A2_COSTS, now, [inc], {"R4": moving}, routes=cache)
+    assert a.start == times[1] and a.path[0] == path[1]

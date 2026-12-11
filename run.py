@@ -3,8 +3,9 @@
 Usage:
   python run.py SCENARIO_FOLDER [options]                          (replay its incidents.csv)
   python run.py --generate --seed 42 --split training --day 0 [options]   (city from generator/city)
-Options: --out DIR, --policy csp|greedy, --tick 1, --reposition none, --reposition-interval 300,
-         --tau 0.5, --unobserved-traffic 1.0, --node-limit 100000.
+Options: --out DIR, --policy csp|greedy, --tick 1, --reposition none|tod|persistence|linear|mlp,
+         --reposition-interval 300, --max-move 900, --tau 0.5, --unobserved-traffic 1.0,
+         --node-limit 100000.
 
 Writes DIR/plan.json (list of {responder_id, incident_id, path, time}; one entry per team member),
 DIR/moves.json and DIR/statistics.txt, then validates the written plan with the independent
@@ -20,7 +21,11 @@ from pathlib import Path
 
 from src.allocation import NODE_LIMIT, id_key
 from src.data_loader import load_city, load_scenario
+from src.districts import demand_map, waiting_nodes
+from src.forecasters import NAMES as FORECASTERS
+from src.forecasters import make_forecaster
 from src.incident_source import GENERATOR_DIR, GeneratorSource
+from src.reposition import Repositioner
 from src.search import heuristic_description, heuristic_is_admissible
 from src.simulator import POLICIES, SimulationResult, simulate
 from src.statistics import compute_day_statistics, compute_statistics, format_statistics
@@ -112,9 +117,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--demand-scale", type=_positive_float, default=1.0)
     parser.add_argument("--tick", type=_positive_float, default=1.0,
                         help="seconds between release/allocation steps")
-    parser.add_argument("--reposition", choices=["none"], default="none",
-                        help="where idle responders wait (none = where the last job ended)")
+    parser.add_argument("--reposition", choices=["none", *FORECASTERS], default="none",
+                        help="where idle responders wait: none = where the last job ended, else "
+                             "spread over the districts by that forecaster (same rule for all)")
     parser.add_argument("--reposition-interval", type=_positive_float, default=300.0)
+    parser.add_argument("--max-move", type=_positive_float, default=900.0,
+                        help="repositioning trips longer than this (s) are not made")
     parser.add_argument("--out", type=Path, default=None, help="output folder (default output/<name>)")
     parser.add_argument("--tau", type=_tau, default=0.5,
                         help="road unusable if P(Blocked) >= tau, in (0, 1]")
@@ -137,6 +145,8 @@ def main(argv: list[str] | None = None) -> int:
         source = None  # replay the folder's incidents.csv
         name = args.scenario.name
         a2 = (args.scenario / "shifts.csv").exists()  # A1 folders keep the A1 statistics text
+    if args.reposition != "none" and not a2:
+        parser.error("--reposition needs an Assignment 2 city (a folder with shifts.csv, or --generate)")
     out = args.out or Path("output") / name
     out.mkdir(parents=True, exist_ok=True)
 
@@ -145,9 +155,14 @@ def main(argv: list[str] | None = None) -> int:
     if not heuristic_is_admissible(scenario):
         print(f"WARNING: {heuristic_description(scenario)}; using uniform-cost search")
 
+    hook = None
+    if args.reposition != "none":  # the frozen forecaster file is only READ
+        dm = demand_map(scenario)
+        hook = Repositioner(scenario, make_forecaster(args.reposition, dm), dm,
+                            waiting_nodes(scenario, args.tau), args.max_move)
     result = simulate(scenario, tau=args.tau, unobserved_traffic=args.unobserved_traffic,
                       policy=args.policy, node_limit=args.node_limit, source=source,
-                      tick=args.tick, reposition_interval=args.reposition_interval)
+                      tick=args.tick, reposition_interval=args.reposition_interval, reposition=hook)
     scenario.incidents = result.released  # the day's incidents (for --generate: as released)
     if result.limit_rounds:
         rounds = ", ".join(f"t = {t:g}" for t in result.limit_rounds)
@@ -159,6 +174,8 @@ def main(argv: list[str] | None = None) -> int:
     day = compute_day_statistics(scenario.incidents, result.assignments, result.unhandled,
                                  scenario.shifts, result.rounds, result.moves) if a2 else None
     header = f"policy {args.policy}, tau {args.tau}, unobserved traffic {args.unobserved_traffic}"
+    if args.reposition != "none":
+        header += f", reposition {args.reposition}"
 
     (out / "plan.json").write_text(json.dumps(plan_entries(result), indent=2) + "\n")
     (out / "moves.json").write_text(json.dumps(result.moves, indent=2) + "\n")

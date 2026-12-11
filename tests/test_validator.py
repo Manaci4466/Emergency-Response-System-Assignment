@@ -408,3 +408,17 @@ def test_a2_fault_table() -> None:
     for name, expected, caught in rows:
         print(f"{name:<{width}}  {expected:<17} {caught}")
     assert all(r[2] == "yes" for r in rows)
+
+
+def test_a2_overlapping_move_is_caught() -> None:
+    """A (zero-length) move that starts 1 s before the responder's job is done."""
+    plan = a2_plan()
+    for prev, e, nxt_job in single_jobs(plan):
+        rid, f = e["responder_id"], end_of(e)
+        if shift_at(rid, f - 1) == shift_at(rid, e["time"]) and (nxt_job is None or nxt_job["time"] >= f):
+            loc = BY_ID[e["incident_id"]].location
+            move = [{"responder_id": rid, "path": [loc], "time": f - 1, "arrival": f - 1}]
+            errors, _ = validate(plan, A2, moves=move)
+            assert [x.code for x in errors] == ["overlap"], [str(x) for x in errors]
+            return
+    raise AssertionError("no suitable job")

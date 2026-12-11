@@ -6,7 +6,10 @@ Tick loop t = 0, tick, 2*tick, ..., horizon (D6). At each step:
   2. if the pool is not empty AND something changed since the last attempt (a release, a responder
      became free, a shift started), run ONE allocation round over all pending incidents with the
      current responder states; assigned incidents leave the pool, the rest wait for the next change;
-  3. every reposition_interval seconds, call the reposition hook (none until Phase 6).
+  3. every reposition_interval seconds, call the reposition hook (D10, src/reposition.py) and apply
+     its moves: location = waiting node, free_at = arrival. A dispatch during a move starts from the
+     next node on the move path (allocation._Planner.option); the move is then SHORTENED here, so
+     moves.json ends where the unit really turned off.
 Nothing else can make a pending incident assignable: start = max(now, free_at) only grows, routes
 are static (D8), and an option only becomes valid when its start enters a shift.
 Assignments are committed immediately (D7). Edge costs are computed ONCE from the t = 0 beliefs and
@@ -18,8 +21,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from src.allocation import (NODE_LIMIT, Assignment, ResponderState, RouteCache, allocate, greedy,
-                            id_key, initial_states)
+from src.allocation import (NODE_LIMIT, Assignment, MoveInfo, ResponderState, RouteCache, allocate,
+                            greedy, id_key, initial_states)
 from src.cost_model import edge_costs
 from src.data_loader import Incident, Scenario
 from src.incident_source import CsvReplay, IncidentSource
@@ -27,9 +30,9 @@ from src.incident_source import CsvReplay, IncidentSource
 POLICIES = {"csp": allocate, "greedy": greedy}
 HORIZON = 43200.0  # one 12-hour day (s)
 
-# Reposition hook: (t, states, routes) -> (new states, moves made). Phase 6 implements it.
-RepositionHook = Callable[[float, dict[str, ResponderState], RouteCache],
-                          tuple[dict[str, ResponderState], list]]
+# Reposition hook: (t, states, released incidents, routes) -> planned moves (reposition.PlannedMove:
+# responder_id, path, times). The simulator applies them.
+RepositionHook = Callable[[float, dict[str, ResponderState], list[Incident], RouteCache], list]
 
 
 @dataclass(frozen=True)
@@ -61,7 +64,8 @@ class SimulationResult:
     - unhandled: ids of incidents still pending at the end of the day.
     - rounds: per-round statistics.
     - released: every incident released during the day, in release order.
-    - moves: repositioning moves (empty until Phase 6).
+    - moves: repositioning moves as written to moves.json ({responder_id, path, time, arrival}),
+      shortened where a dispatch interrupted them.
     """
     policy: str
     tau: float
@@ -118,7 +122,7 @@ def simulate(
     released: list[Incident] = []
     pending: list[Incident] = []
     rounds: list[RoundStats] = []
-    moves: list = []
+    moves: list[dict | None] = []  # None = a move interrupted before it left its first node
     prev_t = -1.0  # so that free_at = 0 and a shift starting at 0 count as changes at t = 0
     k = 0
     while (t := k * tick) <= horizon:  # integer step count: no floating-point drift
@@ -131,20 +135,51 @@ def simulate(
             or any(prev_t < s <= t for s in shift_starts)
         if pending and changed:
             # Only the PENDING incidents and the CURRENT states are passed: no look-ahead.
+            states_before = states
             if policy == "csp":
                 done, missed, states, st = allocate(scenario, costs, t, pending, states, node_limit,
                                                     routes=routes)
             else:
                 done, missed, states, st = greedy(scenario, costs, t, pending, states, routes=routes)
             assignments.extend(done)
+            _shorten_interrupted_moves(done, states_before, moves)
             rounds.append(RoundStats(t, tuple(i.id for i in pending), st.nodes, st.hit_limit,
                                      st.late_weight, st.response_time, st.shared_responder))
             still = set(missed)
             pending = [i for i in pending if i.id in still]
         if reposition is not None and t > 0 and k % round(reposition_interval / tick) == 0:
-            states, made = reposition(t, states, routes)
-            moves.extend(made)
+            for mv in reposition(t, states, list(released), routes):
+                states = {**states, mv.responder_id: ResponderState(
+                    mv.path[-1], mv.times[-1], MoveInfo(mv.path, mv.times, len(moves)))}
+                moves.append({"responder_id": mv.responder_id, "path": list(mv.path),
+                              "time": mv.times[0], "arrival": mv.times[-1]})
         prev_t = t
         k += 1
     return SimulationResult(policy, tau, unobserved_traffic, assignments,
-                            sorted((i.id for i in pending), key=id_key), rounds, released, moves)
+                            sorted((i.id for i in pending), key=id_key), rounds, released,
+                            [m for m in moves if m is not None])
+
+
+def _shorten_interrupted_moves(done: list[Assignment], before: dict[str, ResponderState],
+                               moves: list[dict | None]) -> None:
+    """@brief Cut every move that a new assignment interrupted at the node where the unit turned off.
+
+    A responder whose state before the round was a move still under way (start < its arrival) left
+    from path[k] at times[k] (allocation._Planner.option); its move record now ends there.
+    @param done The round's assignments.
+    @param before Responder states before the round.
+    @param moves The moves list (changed in place; None = nothing left of the move).
+    """
+    first: dict[str, Assignment] = {}
+    for a in sorted(done, key=lambda a: a.start):  # only a responder's FIRST new job can interrupt
+        first.setdefault(a.responder_id, a)
+    for a in first.values():
+        st = before[a.responder_id]
+        if st.move is None or a.start >= st.free_at or moves[st.move.index] is None:
+            continue  # not moving at the dispatch
+        k = st.move.times.index(a.start)
+        if k == 0:
+            moves[st.move.index] = None  # interrupted before it left: nothing moved
+        else:
+            moves[st.move.index] = {**moves[st.move.index], "path": list(st.move.path[:k + 1]),
+                                    "arrival": st.move.times[k]}
