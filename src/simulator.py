@@ -66,6 +66,8 @@ class SimulationResult:
     - released: every incident released during the day, in release order.
     - moves: repositioning moves as written to moves.json ({responder_id, path, time, arrival}),
       shortened where a dispatch interrupted them.
+    - cut_moves: number of moves interrupted by a dispatch (including those cut before they left
+      their first node, which are not in moves).
     """
     policy: str
     tau: float
@@ -75,6 +77,7 @@ class SimulationResult:
     rounds: list[RoundStats]
     released: list[Incident] = field(default_factory=list)
     moves: list = field(default_factory=list)
+    cut_moves: int = 0
 
     @property
     def limit_rounds(self) -> list[float]:
@@ -123,6 +126,7 @@ def simulate(
     pending: list[Incident] = []
     rounds: list[RoundStats] = []
     moves: list[dict | None] = []  # None = a move interrupted before it left its first node
+    cut_moves = 0
     prev_t = -1.0  # so that free_at = 0 and a shift starting at 0 count as changes at t = 0
     k = 0
     while (t := k * tick) <= horizon:  # integer step count: no floating-point drift
@@ -142,7 +146,7 @@ def simulate(
             else:
                 done, missed, states, st = greedy(scenario, costs, t, pending, states, routes=routes)
             assignments.extend(done)
-            _shorten_interrupted_moves(done, states_before, moves)
+            cut_moves += _shorten_interrupted_moves(done, states_before, moves)
             rounds.append(RoundStats(t, tuple(i.id for i in pending), st.nodes, st.hit_limit,
                                      st.late_weight, st.response_time, st.shared_responder))
             still = set(missed)
@@ -157,11 +161,11 @@ def simulate(
         k += 1
     return SimulationResult(policy, tau, unobserved_traffic, assignments,
                             sorted((i.id for i in pending), key=id_key), rounds, released,
-                            [m for m in moves if m is not None])
+                            [m for m in moves if m is not None], cut_moves)
 
 
 def _shorten_interrupted_moves(done: list[Assignment], before: dict[str, ResponderState],
-                               moves: list[dict | None]) -> None:
+                               moves: list[dict | None]) -> int:
     """@brief Cut every move that a new assignment interrupted at the node where the unit turned off.
 
     A responder whose state before the round was a move still under way (start < its arrival) left
@@ -169,7 +173,9 @@ def _shorten_interrupted_moves(done: list[Assignment], before: dict[str, Respond
     @param done The round's assignments.
     @param before Responder states before the round.
     @param moves The moves list (changed in place; None = nothing left of the move).
+    @return The number of moves cut.
     """
+    cut = 0
     first: dict[str, Assignment] = {}
     for a in sorted(done, key=lambda a: a.start):  # only a responder's FIRST new job can interrupt
         first.setdefault(a.responder_id, a)
@@ -177,9 +183,11 @@ def _shorten_interrupted_moves(done: list[Assignment], before: dict[str, Respond
         st = before[a.responder_id]
         if st.move is None or a.start >= st.free_at or moves[st.move.index] is None:
             continue  # not moving at the dispatch
+        cut += 1
         k = st.move.times.index(a.start)
         if k == 0:
             moves[st.move.index] = None  # interrupted before it left: nothing moved
         else:
             moves[st.move.index] = {**moves[st.move.index], "path": list(st.move.path[:k + 1]),
                                     "arrival": st.move.times[k]}
+    return cut

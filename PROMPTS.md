@@ -563,6 +563,61 @@ lr 0.01, best epoch 365).
 
 ---
 
+## Prompt 20: Phase 7, frozen evaluation (2026-12-11, Claude Code in PyCharm)
+
+> Phase 7 (frozen evaluation). Follow CLAUDE.md. Explain the plan in at most 5 lines first.
+> 1. src/evaluate.py: for every day in data/Evaluation (seed 73, never used for training or selection) run csp+none (baseline), greedy+none (allocation check), csp+tod, csp+persistence, csp+linear and csp+mlp, with the same tick, tau, reposition interval and max_move. Validate every plan; 0 errors required.
+> 2. Write results/eval_per_day.csv (day, policy, every statistic) and results/eval.md: per policy the mean and standard deviation over days of deadlines met %, Critical on time %, priority-weighted missed, average response time, unhandled, overtime, number of moves and move time; then per policy vs csp+none the mean paired difference and days better / equal / worse, and the same for csp+mlp vs csp+tod and csp+mlp vs csp+persistence (does LEARNING help beyond moving?). Also report how many moves were cut short by a dispatch.
+> 3. Add a second section to results/forecast_eval.md: the same forecast metrics on the evaluation days.
+> 4. Only if there is time: repeat with an evaluation set generated at --demand-scale 0.7 (same seed).
+> 5. Put the exact commands and seeds for generation, training and evaluation in README section 'Reproduce'.
+> End with: both tables exactly as written by the script, total runtime, a 5-line summary. No interpretation: I write it.
+
+**Response:**
+- **`src/evaluate.py`:** runs 6 policies on 10 evaluation days. Every plan is validated, statistics
+  included: 0 errors.
+- **Results files:** `results/eval_per_day.csv` and `results/eval.md` (mean ± sd, plus paired
+  differences with days better/equal/worse for deadlines met, Critical on time and weighted missed).
+- **Forecast metrics:** `results/forecast_eval.md` now has a validation-day and an evaluation-day
+  section. The validation numbers are unchanged from Phase 5.
+- **Moves cut by a dispatch:** counted by the simulator (`SimulationResult.cut_moves`).
+- **Demand scale 0.7:** run (`results/eval_scale07.md`, `eval_per_day_scale07.csv`).
+- **README:** the Reproduce section now has every command and seed.
+- **Runtime:** 43.6 s (scale 1.0) and 37.5 s (scale 0.7).
+
+**What I did:** *(fill in: my interpretation)*
+
+**How I checked it:**
+- pytest: 210 passed, 1 skipped. The mutation sweep catches 35/35 mutants.
+- The validation section of forecast_eval.md is identical to Phase 5.
+- A synthetic test checks the paired better/equal/worse bookkeeping.
+- The cut-move counter is at least the number of moves that do not end at a waiting node.
+
+---
+
+## Prompt 21: report fixes from the Claude chat review (2026-12-11, Claude Code in PyCharm)
+
+> Fix my report to this information: *(pasted Claude chat review: two factual errors ("shifts the most", "smallest set"); add Interactions; Releases trigger + whole seconds; repositioning bug in Tests; Part 2: optimistic validation numbers + hit rates, why this problem, why DL not RL, training details, checks, what stays fixed; title page; disclosure: tools/versions, first prompt, how I checked, statement, the 50-epoch known-value error, keep 5–6 items)*
+
+**Response:**
+- **The two factual errors:** I had already fixed them myself.
+- **Part 1:** added Interactions, the Releases clauses, and the repositioning bug in Tests.
+- **Part 2:** Why this problem, Forecaster (training details, optimistic validation numbers plus
+  hit rates, fair evaluation-day numbers), Checks and Evaluation (what stays fixed). A comment marks
+  where my interpretation of results/eval.md goes.
+- **Title page:** name and real GitHub URL.
+- **Disclosure:** tools and versions, the first prompt word for word, how I checked, the final
+  statement, and 6 items including the 50-epoch known-value error.
+- **New file:** the claim "the busiest district changes per day" had no source yet, so Claude wrote
+  `tools/hot_district.py` → `results/diagnostics/hot_district.md` (each district is the busiest on
+  9–23 of 96 training days, for every vehicle type).
+- **PDF draft:** title + 2 full content pages + a 1-page disclosure.
+
+**What I did:** accepted.
+**How I checked it:** every number in the new text matches its cited file.
+
+---
+
 <!-- One entry per phase prompt (Phases 1-8), plus every follow-up that changed something:
      a bug you asked it to fix, a suggestion you rejected, a question about a concept.
      The report's Part 2 and the disclosure page need at least one case where YOU corrected

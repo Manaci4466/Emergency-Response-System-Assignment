@@ -93,17 +93,26 @@ Generated days are not committed. These commands regenerate them exactly: the sa
 index and demand scale give the same incidents.
 
 ```bash
-# 1. Data: 96 training + 24 validation days (seed 42), 10 held-out evaluation days (seed 73)
+# 1. Data
+python generator/incident_generator.py --seed 42 --output data/Quickstart/Scenario1          # example day (training day 0)
 python generator/incident_generator.py --seed 42 --training 96 --validation 24 --output data/Scenarios
 python generator/incident_generator.py --seed 73 --evaluation 10 --output data/Evaluation
+python generator/incident_generator.py --seed 73 --evaluation 10 --demand-scale 0.7 --output data/Evaluation_scale07
 
-# 2. Train the forecaster (training days for fitting, validation days for selection)
+# 2. Train the forecaster (seed 2026; training days for fitting, validation days for selection)
 python -m src.train_forecaster        # -> models/forecaster.json, results/forecast_training.csv
 
-# 3. Frozen evaluation on the evaluation days
+# 3. Frozen evaluation (6 policies x 10 evaluation days, every plan validated; about 45 s)
 python -m src.evaluate                # -> results/eval_per_day.csv, results/eval.md, results/forecast_eval.md
+python -m src.evaluate --data data/Evaluation_scale07 --tag _scale07   # -> results/eval_scale07.md, eval_per_day_scale07.csv
+
+# Other result files
+python tools/freeze_baseline.py       # -> results/baseline/, results/baseline.md (csp, --reposition none)
+python tools/diagnostics_phase3.py    # -> results/diagnostics/ (objective variants, attribution, idle capacity)
 ```
 
+Seeds: generator seed 42 (training, validation, example day), seed 73 (evaluation), demand scale 1.0
+(0.7 for the extra set); forecaster training seed 2026 (initialisation and shuffling).
 `models/forecaster.json` is committed. It contains the weights, the standardisation (fitted on
 training days only), the feature configuration, the chosen hyperparameters, the training seed and the
 names of the training and validation days. Step 3 therefore works without step 2.

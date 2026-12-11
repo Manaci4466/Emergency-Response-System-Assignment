@@ -5,7 +5,10 @@
      - The GitHub link, big and visible: **Repository: https://github.com/<you>/<repo>** (tag a2-submission)
      - Check that both graders are still collaborators on the repo before you submit. -->
 
-**Repository:** https://github.com/<you>/<repo> (tag `a2-submission`)
+Manasseh Ophalfens · Artificial Intelligence practicum, Universiteit Antwerpen · Assignment 2 ·
+11 December 2026
+
+**Repository:** https://github.com/Manaci4466/Emergency-Response-System-Assignment (tag `a2-submission`)
 
 <!-- HOW TO USE THIS SKELETON
      - Limit: 4 content pages + 1 extra page for the LLM disclosure. Budgets below assume about
@@ -84,8 +87,8 @@ unchanged, and the A1 scenarios still give exactly the A1 results (28.6 / 91.7 /
 | statistics | 4 statistics + details | + per skill count, overtime, team sizes, moves, round counts |
 | validator | A1 rules | skill cover, duty, next-shift rule, path starts after shift changes and moves |
 
-**Teams and D3.** A team is the smallest set of on-duty responders that together have all skills;
-it arrives when its last member arrives. The objective ranks lateness first and team size before
+**Teams and D3.** A team is a minimal set of on-duty responders that together have all skills:
+every member adds a skill the others lack. It arrives when its last member arrives. The objective ranks lateness first and team size before
 response time: a second unit stays busy for the whole job, so if one unit is already on time, the
 second one should stay free for the next incident. On 5 training days this order met 48.2% of the
 deadlines against 36.6% for the A1 order, and it was best on every day
@@ -98,20 +101,29 @@ results/baseline/Scenario1/statistics.txt). At the start of a new shift a respon
 base.
 
 **Releases.** The planner only sees incidents that release_until(t) has released, checked every
-second. Incidents that cannot be assigned yet wait in a pending pool and are retried when a responder
-becomes free or a shift starts.
+second; all A1 timestamps are whole seconds, so this gives exactly the A1 rounds. Incidents that
+cannot be assigned yet wait in a pending pool and are retried after a new release, when a responder
+becomes free or when a shift starts.
+
+**Interactions.** Duty decides which responders can be CSP values; teams change the objective (team
+size is the second key); the pending pool changes which incidents each CSP round sees. Repositioning
+(Part 2) acts only through the simulator hook and uses the same location rule as dispatch, and the
+validator checks all of it independently.
 
 **Why the score dropped.** Deadlines met fell from 55.0% (old code) to 39.5% because the A2 rules
 are stricter, not because the planner got worse. For single-skill incidents on the example day:
 53.1% with all rules, 82.8% when shifts are ignored, 89.1% when the two-skill incidents are removed,
 and 96.7% with both, which is exactly the A1 result. Fewer responders on duty and the extra
-two-skill work both matter, shifts the most (results/diagnostics/attribution.md).
+two-skill work both matter, the two-skill work slightly more (89.1% vs 82.8% when each is removed;
+results/diagnostics/attribution.md).
 
 **Tests.** The A1 scenarios are reproduced byte for byte; the CSP equals a brute force on the 12 of
 20 random rounds without a shared responder; replaying the CSV and asking the generator give the
 same plan; changing future incidents never changes earlier assignments; and the new validator
 catches 8 injected fault types, including an off-duty start, which the old validator could not see
-(tests/; results/baseline.md: 0 errors).
+(tests/; results/baseline.md: 0 errors). It also caught a real bug: the first repositioning version
+moved units from their last job after a shift change instead of from their base, giving 30–33
+path-start errors per policy until both used one location rule.
 
 ## 2. Deep learning: demand forecast for waiting locations
 
@@ -163,17 +175,43 @@ catches 8 injected fault types, including an off-duty start, which the old valid
        for lateness; moves cannot be interrupted; coarse districts; 10 evaluation days; anything that
        went wrong during the build (e.g. overfitting before early stopping). -->
 
+**Why this problem.** The learned component decides only where idle, on-duty units wait, never who
+is sent. Each vehicle type has bases in only 3 of the 6 districts (tests/test_districts.py), the
+busiest district changes from day to day (each district is the busiest on 9–23 of the 96 training
+days, results/diagnostics/hot_district.md), and few units are idle at a time (on average 1.7
+ambulances, 1.3 fire trucks and 3.9 police units, results/diagnostics/idle_capacity.md). Recent
+calls can show where demand is today; a fixed rule cannot. I chose deep learning over RL because a
+forecaster can be trained and checked on its own (forecast error) before it is used in the planner,
+while RL would need a reward design and many simulated days.
+
 **Forecaster.** A numpy MLP (80 inputs → 64 ReLU units → 18 outputs), trained with the quadratic
-loss, backpropagation and mini-batch gradient descent. Inputs: released incidents per district and
-vehicle type over the last 15–120 min, plus the clock; target: the next hour's counts. The scaler was
-fitted on the 96 training days; H, learning rate (0.01) and stopping epoch (365) were chosen on the 24
-validation days, where the MSE was 3.90 vs 9.13 (linear), 19.40 (time of day) and 23.95
-(persistence) (results/forecast_eval.md).
+loss, backpropagation and mini-batch gradient descent (batch 64, He initialisation, seed 2026).
+Inputs: released incidents per district and vehicle type over the last 15–120 min, plus the clock;
+target: the next hour's counts. One sample every 300 s gives 12,192 training and 3,048 validation
+samples. The scaler was fitted on the 96 training days; the grid H ∈ {16, 32, 64} × learning rate ∈
+{0.01, 0.003} was decided on the 24 validation days with early stopping (patience 20): H 64, rate
+0.01, best epoch 365 of 385; two settings with rate 0.003 reached the 1000-epoch cap
+(models/forecaster.json). On the validation days the MSE was 3.90 vs 9.13 (linear), 19.40 (time of
+day) and 23.95 (persistence), and the busiest district was predicted correctly in 85.1 / 70.6 / 18.8 /
+50.2% of the samples. These numbers are optimistic, because the same days chose the settings; on the
+unseen evaluation days the MSE was 4.28 / 9.58 / 19.56 / 24.69 and the hit rate 85.1 / 68.0 / 15.7 /
+50.3% (results/forecast_eval.md).
+
+**Checks.** Backpropagation matches finite differences (relative error < 1e-5); adding future
+incidents never changes the features; the scaler equals the training-day statistics; and
+models/forecaster.json is byte-identical after a simulation (tests/).
 
 **Repositioning.** Every 300 s, per vehicle type, idle on-duty units are spread over the six districts
 in proportion to the forecast; units already where they are needed stay, the others drive to a
 waiting node if the trip is at most 900 s. A dispatch during a move starts from the next node, so a
 move delays a response by at most one road. All four forecasts use this same rule.
+
+**Evaluation.** Fixed for every policy: the frozen model file, the 10 evaluation days (seed 73), the
+CSP, tick 1 s, tau 0.5, the 300 s interval and the 900 s move limit; comparisons are paired per day.
+
+<!-- RESULTS: write your interpretation from results/eval.md (table + paired comparisons) and, if you
+     use it, results/eval_scale07.md (forecaster trained on demand scale 1.0 only). Then 2.5
+     limitations and Part 3. -->
 
 ## 3. Further improvements
 
@@ -210,32 +248,37 @@ move delays a response by at most one road. All four forecasts use this same rul
         PROMPTS.md when they happen).
      5. One sentence: all reported tests and results were run and inspected by you. -->
 
-**Decisions I changed and LLM output I corrected** (details in PROMPTS.md). The decisions are
-mine; the suggestions came from Claude chat or Claude Code, as marked.
-- D10 (Prompt 3): Claude Code's review showed that queueing a dispatch behind a move can add up to
-  900 s, so I made moves interruptible.
-- D3 (Prompts 3, 10): after Claude Code's review I put team size before response time. One unit
-  instead of two leaves capacity for the next incidents; it does not save scarce skills (R5/R10 are
-  used alone 64 times vs 21 with the A1 order). Claude chat later suspected the new order hurt, so I
-  tested 4 objectives on 5 training days: the new order was best on every day, and I kept it.
-- D5 (Prompts 3–4): the 1131 s bound came from Claude chat; Claude Code corrected it to 1350 s
-  (longest node-to-node trip) and time_required to 2400 s. Claude chat then proposed replacing the
-  assertion with a constraint, because a waiting team member can overrun; I accepted that.
-- CSP vs brute force (Prompt 6): 5 of 20 rounds differed. I kept MRV, the documented A1 limitation,
-  instead of Claude Code's exhaustive-order alternative, and the test now reports the gap.
-- Golden test (Prompt 8): Claude Code had reported the A1 golden test as done, but it had only
-  compared files by hand. It added the real test when I asked for the shared-round report.
-- Score drop (Prompts 8, 10): Claude Code blamed the drop from 55.0% to 39.5% mainly on off-duty
-  starts; my attribution run showed that shifts and two-skill demand both matter.
-- Part 1 text (Prompt 16): written from my own answers; Claude Code corrected three of them (the
-  old validator was independent but knew only A1 rules; the score dropped because the rules are
-  stricter, not because the system got more efficient; the pending pool holds incidents, not
-  responders) and refined the language, without new claims.
-- Test expectations (Prompt 14): two hand-computed values in Claude Code's new tests were wrong (a
-  feature window count, too few epochs for a toy MLP). The test run caught both, and only the tests
-  were corrected.
-- Part 2 Forecaster and Repositioning paragraphs (Prompt 19): shortened from Claude Code's
-  SUGGESTION sentences; I checked each number against results/forecast_eval.md and the code.
-- Repositioning (Prompt 18): Claude Code's first version moved units from their last job location
-  after a shift change instead of from their base; the independent validator reported 30–33
-  path_start errors, and the fix was one location rule shared by dispatch and repositioning.
+**Tools and models.** Claude chat (claude.ai, Claude Opus 5.5): planning, data checks, phase
+reviews, report feedback. Claude Code in PyCharm (Claude Opus 5.5): implementing the phases, running
+tests and scripts. Report text: Part 1 was written from my own answers and corrected by Claude Code;
+the Part 2 method paragraphs were drafted by Claude Code from its phase summaries; I checked every
+claim against the files cited.
+
+**First prompt** (Claude chat, word for word): "Okay this is the next assignment: I need you to make a
+plan I can use to refactor my code. Also base my operating procedure based on what I did before. So
+what I mean generate a second CLAUDE.md but version 2, PROMPTS.md but version 2, create README
+version 2 and at the create a second report version 2. I need you basically to create me a concrete
+plan to use in Claude Code in Pycharm like before!"
+
+**How I checked.** One phase at a time; pytest after every phase (golden A1 test, brute force,
+gradient check, leakage tests, validator fault injection, mutation sweep); every number in this
+report comes from a file in results/ that I regenerated.
+
+**Decisions I changed and LLM output I corrected** (the decisions are mine; who suggested what is
+marked; all other cases are in PROMPTS.md):
+
+- D3 (Prompts 3, 10): after Claude Code's review I put team size before response time, so one unit
+  on time leaves the second free for the next incident. Claude chat later suspected this hurt; I
+  tested 4 objectives on 5 training days and the order was best on every day, so I kept it.
+- D5 (Prompts 3–4): the 1131 s bound came from Claude chat; Claude Code corrected it to 1350 s and
+  2400 s. Claude chat then proposed a constraint instead of an assertion; I accepted it.
+- CSP vs brute force (Prompt 6): 5 of 20 rounds differed. I kept MRV (the documented A1 limitation)
+  instead of Claude Code's exhaustive-order alternative; the test reports the gap.
+- Golden test (Prompt 8): Claude Code reported the A1 golden test as done when it had only compared
+  files by hand; it added the real test after my question.
+- Known value (Prompt 17): Claude chat said validation loss rises after about 50 epochs; my Phase 5
+  grid gave best epochs of 365–892 (and two runs that hit the 1000-epoch cap).
+- Repositioning (Prompt 18): Claude Code's first version gave 30–33 path-start errors per policy in
+  the independent validator (wrong location after a shift change); fixed with one shared rule.
+
+All reported tests and results were run and inspected by me.
