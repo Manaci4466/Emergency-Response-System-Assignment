@@ -66,6 +66,11 @@ capabilities contains that set. Shifts are half-open intervals [start, end): bei
 checked separately from being free, and scenarios without a shift file keep everyone on duty, so the
 A1 results are unchanged.
 
+**Teams.** The CSP's values are now minimal teams of on-duty responders that together cover the
+skills; a team arrives with its last member. Plans are ranked by weighted lateness, then team size,
+then response time, so two units are never sent when one is on time. The A1 bound still holds:
+extra jobs, duty and shift changes only delay or remove options.
+
 ## 2. Deep learning: demand forecast for waiting locations
 
 <!-- BUDGET: about 1.9 pages (about 800 words + 2 tables + 1 small loss-curve figure).

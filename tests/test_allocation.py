@@ -172,3 +172,248 @@ def test_branch_and_bound_improves_on_first_solution() -> None:
     # greedy falls into the trap
     _, _, _, g_stats = greedy(s, costs, 0.0, incidents, states)
     assert g_stats.response_time == pytest.approx(11 * mult)
+
+
+# ---------------------------------------------------------------- Assignment 2 (Phase 2): teams + duty
+
+import random
+from itertools import combinations
+
+from src.allocation import RouteCache, ResponderState, minimal_covers
+from src.data_loader import Scenario, load_city
+
+CITY = Path(__file__).resolve().parent.parent / "generator" / "city"
+A2 = load_city(CITY)
+A2_COSTS = edge_costs(A2)
+SKILLS = sorted(set().union(*(r.capabilities for r in A2.responders)))
+
+
+def sub_city(responder_ids):
+    """The A2 city with only some responders (and their shifts)."""
+    rs = [r for r in A2.responders if r.id in responder_ids]
+    return Scenario(A2.nodes, A2.roads, rs, [], A2.reports, A2.traffic_obs, A2.road_model,
+                    A2.traffic_model, shifts={r.id: A2.shifts[r.id] for r in rs})
+
+
+def responder(rid):
+    return next(r for r in A2.responders if r.id == rid)
+
+
+def test_route_cache_equals_fresh_astar() -> None:
+    cache = RouteCache(A2, A2_COSTS)
+    rng = random.Random(1)
+    nodes = sorted(A2.nodes)
+    for _ in range(200):
+        a, b = rng.choice(nodes), rng.choice(nodes)
+        fresh = astar(A2, A2_COSTS, a, b)
+        for _ in range(2):  # second call is served from the cache
+            got = cache.route(a, b)
+            assert (got is None) == (fresh is None)
+            if fresh is not None:
+                assert got == (fresh[0], fresh[1])
+
+
+# ---- independent brute force: every incident order x every team, rules re-implemented with scans
+
+def bf_option(s, rid, st, inc, now):
+    start = max(now, st.free_at)
+    shift = next(((a, b) for a, b in s.shifts[rid] if a <= start < b), None)
+    if shift is None:
+        return None
+    loc = responder(rid).start_location if shift[0] > st.free_at else st.location
+    r = astar(s, A2_COSTS, loc, inc.location)
+    return None if r is None else (rid, start, r[1] + start)
+
+
+def bf_teams(s, inc, sts, now):
+    K = inc.required_skills
+    teams = []
+    for size in range(1, len(K) + 1):
+        for combo in combinations(s.responders, size):
+            caps = [r.capabilities & K for r in combo]
+            if set().union(*caps) != K:
+                continue
+            if any(set().union(*(c for j, c in enumerate(caps) if j != k)) == K for k in range(size)):
+                continue  # a member adds no new skill
+            opts = [bf_option(s, r.id, sts[r.id], inc, now) for r in combo]
+            if any(o is None for o in opts):
+                continue
+            arrival = max(o[2] for o in opts)
+            finish = arrival + inc.time_required
+            if any(any(a > o[1] and finish >= a for a, _ in s.shifts[o[0]]) for o in opts):
+                continue  # D5: a member's next shift starts before the team finishes
+            teams.append(([o[0] for o in opts], arrival, finish))
+    return teams
+
+
+def brute_force_teams(s, now, incidents, states):
+    """Best (late weight, team size, response time) over every order x every team per incident.
+
+    Like allocate, incidents without any team at the START of the round are unhandled and left out
+    of the objective; an incident that loses all its teams inside a branch is a forced miss.
+    """
+    incidents = [i for i in incidents if bf_teams(s, i, states, now)]
+    best = (math.inf, 0, math.inf)
+
+    def rec(order, sts, late_w, size, resp):
+        nonlocal best
+        if not order:
+            best = min(best, (late_w, size, resp))
+            return
+        inc, rest = order[0], order[1:]
+        teams = bf_teams(s, inc, sts, now)
+        if not teams:  # forced miss, as in the CSP
+            rec(rest, sts, late_w + WEIGHTS[inc.priority], size, resp)
+        for members, arrival, finish in teams:
+            new = {**sts, **{rid: ResponderState(inc.location, finish) for rid in members}}
+            rec(rest, new, late_w + (WEIGHTS[inc.priority] if arrival > inc.deadline else 0),
+                size + len(members), resp + arrival - inc.timestamp)
+
+    for order in permutations(incidents):
+        rec(list(order), dict(states), 0, 0, 0.0)
+    return best
+
+
+def random_round(seed):
+    rng = random.Random(seed)
+    s = sub_city(set(rng.sample([r.id for r in A2.responders], 6)))
+    now = float(rng.randrange(0, 40000))
+    nodes = sorted(A2.nodes)
+    states = {r.id: ResponderState(rng.choice([r.start_location, rng.choice(nodes)]),
+                                   max(0.0, now + rng.uniform(-600, 600))) for r in s.responders}
+    pool = sorted(set().union(*(r.capabilities for r in s.responders)))
+    incidents = []
+    for k in range(rng.randint(1, 3)):
+        skills = rng.sample(pool, rng.choice([1, 2, 2]))
+        incidents.append(Incident(f"I{k + 1}", rng.choice(nodes), rng.choice(list(WEIGHTS)),
+                                  now + rng.randint(240, 1200), ";".join(skills), now,
+                                  float(rng.randint(360, 2400))))
+    return s, now, incidents, states
+
+
+def shares_a_responder(s, now, incidents, states):
+    """True if one responder appears in teams of two different incidents of the round."""
+    seen = [set().union(*(set(m) for m, _, _ in bf_teams(s, i, states, now))) for i in incidents]
+    return any(a & b for a, b in combinations(seen, 2))
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_team_csp_matches_brute_force(seed: int) -> None:
+    """CSP == brute force when no responder is shared; otherwise CSP >= brute force.
+
+    Known A1 limitation (module docstring of allocation.py): MRV fixes the order in which a SHARED
+    responder does its jobs, while the brute force tries every order. A scratch CSP that branched
+    over every order matched the brute force on all 20 rounds, so this is the only difference.
+    """
+    s, now, incidents, states = random_round(seed)
+    _, _, _, st = allocate(s, A2_COSTS, now, incidents, states)
+    _, _, _, full = allocate(s, A2_COSTS, now, incidents, states, prune=False)
+    csp = (st.late_weight, st.team_size, st.response_time)
+    bf = brute_force_teams(s, now, incidents, states)
+    # pruning never changes the answer
+    assert (full.late_weight, full.team_size) == csp[:2]
+    assert full.response_time == pytest.approx(st.response_time)
+    if shares_a_responder(s, now, incidents, states):
+        assert csp[:2] > bf[:2] or (csp[:2] == bf[:2] and csp[2] >= bf[2] - 1e-6)  # never better
+    else:
+        assert csp[:2] == bf[:2]
+        assert csp[2] == pytest.approx(bf[2])
+
+
+def test_brute_force_rounds_are_not_trivial() -> None:
+    """The equality branch above must cover real multi-incident, multi-skill rounds."""
+    rounds = [random_round(seed) for seed in range(20)]
+    exact = [r for r in rounds if not shares_a_responder(*r)]
+    multi = [r for r in exact if len(r[2]) >= 2]
+    teams2 = [r for r in exact if any(len(i.required_skills) == 2 for i in r[2])]
+    print(f"\nbrute force: {len(exact)}/20 rounds without a shared responder, "
+          f"{len(multi)} of them with >= 2 incidents, {len(teams2)} with a two-skill incident")
+    assert len(multi) >= 3 and len(teams2) >= 5
+
+def solve_one(rids, now, inc, states=None):
+    s = sub_city(set(rids))
+    sts = states or initial_states(s)
+    return allocate(s, A2_COSTS, now, [inc], sts)
+
+
+def test_two_skill_incident_gets_a_two_member_team() -> None:
+    from src.duty import on_duty
+    now = 1000.0
+    on = [r for r in A2.responders if on_duty(A2.shifts, r.id, now)]
+    # two skills that no single on-duty responder has, but two different ones do
+    a, b = next((a, b) for a, b in combinations(SKILLS, 2)
+                if not any({a, b} <= r.capabilities for r in on)
+                and any(a in r.capabilities for r in on) and any(b in r.capabilities for r in on))
+    inc = Incident("I1", "N50", "High", now + 900, f"{a};{b}", now, 600.0)
+    assignments, unhandled, states, st = solve_one([r.id for r in A2.responders], now, inc)
+    assert unhandled == [] and len(assignments) == 2 and st.team_size == 2
+    team_arrival = max(x.arrival for x in assignments)
+    assert all(x.team_arrival == team_arrival for x in assignments)  # all skills on scene
+    assert all(x.finish == team_arrival + 600.0 for x in assignments)  # both busy until the end
+    assert all(states[x.responder_id] == ResponderState("N50", x.finish) for x in assignments)
+    assert {x.path[-1] for x in assignments} == {"N50"}  # own paths, both end at the incident
+
+
+def test_off_duty_never_chosen_and_overrun_allowed() -> None:
+    from src.duty import on_duty
+    skill = sorted(responder("R4").capabilities)[0]
+    inc = lambda now: Incident("I1", "N50", "Low", now + 2000, skill, now, 1000.0)
+    # R4: [0, 3600), [10800, 25200), [32400, 43200); alone in the city
+    a, unhandled, _, _ = solve_one(["R4"], 3599.0, inc(3599.0))
+    assert unhandled == [] and a[0].start == 3599.0 and a[0].finish > 3600.0  # starts on duty, overruns
+    a, unhandled, _, _ = solve_one(["R4"], 3600.0, inc(3600.0))
+    assert a == [] and unhandled == ["I1"]  # shift_end itself is off duty
+    # whole city, 40 random incidents at random times: every member starts on duty
+    rng = random.Random(7)
+    for k in range(40):
+        now = float(rng.randrange(0, 43000))
+        skills = ";".join(rng.sample(SKILLS, rng.choice([1, 2])))
+        x = Incident("I1", rng.choice(sorted(A2.nodes)), "High", now + 900, skills, now, 900.0)
+        for asg in solve_one([r.id for r in A2.responders], now, x)[0]:
+            assert on_duty(A2.shifts, asg.responder_id, asg.start), (k, asg)
+
+
+def test_shift_change_starts_from_base() -> None:
+    skill = sorted(responder("R4").capabilities)[0]
+    base = responder("R4").start_location
+    away = ResponderState("N50", 2000.0)  # last job ended at N50 at t = 2000, in R4's first shift
+    inc = lambda now: Incident("I1", "N80", "Low", now + 3000, skill, now, 100.0)
+    same_shift = solve_one(["R4"], 2500.0, inc(2500.0), {"R4": away})[0][0]
+    assert same_shift.path[0] == "N50"  # same shift: from where it is
+    next_shift = solve_one(["R4"], 11000.0, inc(11000.0), {"R4": away})[0][0]
+    assert next_shift.path[0] == base  # D5: a new shift starts at the base
+    assert next_shift.start == 11000.0
+
+
+def test_minimal_covers_have_no_redundant_member() -> None:
+    cands = [("R1", frozenset({"A", "B"})), ("R2", frozenset({"A"})), ("R3", frozenset({"B"})),
+             ("R4", frozenset({"A", "B", "C"})), ("R5", frozenset({"C"}))]
+    assert minimal_covers(frozenset({"A", "B"}), cands) == [("R1",), ("R4",), ("R2", "R3")]
+    assert minimal_covers(frozenset({"C"}), cands) == [("R4",), ("R5",)]
+    # property on the real roster: every member of every cover adds a skill nobody else in it has
+    roster = [(r.id, r.capabilities) for r in A2.responders]
+    for a, b in combinations(SKILLS, 2):
+        K = frozenset({a, b})
+        for team in minimal_covers(K, roster):
+            caps = {rid: c for rid, c in roster if rid in team}
+            assert len(team) <= len(K)
+            assert set().union(*caps.values()) >= K
+            for rid in team:
+                others = set().union(*(c for o, c in caps.items() if o != rid))
+                assert not others >= K, (K, team, rid)
+
+
+def test_member_never_works_into_its_next_shift() -> None:
+    skill = sorted(responder("R4").capabilities)[0]
+    long_job = lambda now: Incident("I1", "N50", "Low", now + 5000, skill, now, 20000.0)
+    # at t = 0 R4's next shift starts at 10800 < finish: R4 may not take it
+    assert solve_one(["R4"], 0.0, long_job(0.0))[1] == ["I1"]
+    # in R4's last shift there is no next shift, so the same job is allowed (overtime)
+    assert solve_one(["R4"], 33000.0, long_job(33000.0))[1] == []
+    # property over the random rounds: finish < next shift start for every member
+    from src.duty import next_shift_start
+    for seed in range(20):
+        s, now, incidents, states = random_round(seed)
+        for a in allocate(s, A2_COSTS, now, incidents, states)[0]:
+            nxt = next_shift_start(A2.shifts, a.responder_id, a.start)
+            assert nxt is None or a.finish < nxt
