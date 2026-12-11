@@ -141,6 +141,58 @@ Claude's correction of my D5 numbers.
 
 ---
 
+## Prompt 4: D5 rule + Phase 1, loader v2 and duty (2026-12-11, Claude Code in PyCharm)
+
+> First, in CLAUDE.md D5, replace "Assert this instead of handling it." with: "A responder may only join a team whose finish is before that responder's next shift start. For a single responder this always holds (1350 + 2400 < 7200); it can only bind when a teammate's queue delays the team. Phase 2 implements it as part of the dispatch option."
+>
+> Phase 1 (data_loader v2 + duty). Follow CLAUDE.md. Before coding, explain the change in at most 5 lines.
+> 1. Incident keeps required_capability (raw string, used in output) and gets required_skills: frozenset[str] (split on ';', stripped).
+> 2. Optional shifts.csv -> per responder a sorted tuple of (start, end) intervals, [start, end) in seconds. Validate: start < end, known responder id, no overlapping intervals per responder; clear ValueError otherwise. No shifts.csv (A1 scenarios) -> every responder on duty [0, inf). shifts.csv present but a responder has no rows -> never on duty, with a warning.
+> 3. Split loading in load_city(folder) (everything except incidents.csv; needed for generator runs) and load_scenario(folder) = city + incidents.
+> 4. New src/duty.py with pure functions: on_duty(shifts, rid, t), shift_containing(shifts, rid, t) -> (start, end) | None, next_shift_start(shifts, rid, t) -> float | None.
+> 5. Tests: A2 city counts (150 nodes, 558 roads, 30 responders, 70 shift rows); on_duty at shift_start is True and at shift_end is False; R4 is on duty at t=0, off at 3600, on again at 10800; 'First aid;Rescue' -> {'First aid', 'Rescue'}; malformed shifts (end <= start, unknown id, overlap) raise ValueError; A1 loader counts unchanged.
+> End with: pytest output, a 5-line summary (which modules changed and how), and 2-3 report sentences marked SUGGESTION.
+
+**Response:**
+- **D5 in CLAUDE.md:** changed as asked.
+- **Loader:** `Incident.required_skills` is computed in `__post_init__`, so the A1 tests that build
+  incidents positionally did not change. `Scenario.shifts` defaults to [0, inf) for everyone when there
+  is no `shifts.csv`. New `load_shifts` (validated) and `load_city`; `load_scenario` = `load_city` +
+  incidents.
+- **New `src/duty.py`:** `on_duty`, `shift_containing` (bisect), and `next_shift_start` (strictly
+  after t).
+- **Tests:** added to `tests/test_data_loader.py` and a new `tests/test_duty.py`.
+- **Mutation sweep fix:** the opt-in sweep failed on the unmutated code because its temporary copy
+  lacked `generator/`, which the new tests read. Claude added `generator` to the copy list in
+  `tools/mutation_sweep.py`; no test changed.
+
+**What I did:** I changed my own D5 decision from "assert it cannot happen" to a real constraint. The
+assertion only holds for a single responder: in a team, one member can wait on scene for a queued
+teammate, so the team's finish can move past that member's next shift start.
+
+**How I checked it:**
+- pytest: 125 passed, 1 skipped. The mutation sweep (RUN_MUTATION_SWEEP=1) still catches 35/35
+  mutants.
+- small, medium and large give byte-identical plan.json and statistics.txt to the committed
+  `results/*-csp/`.
+- The unchanged allocation still gives 239/420 on `data/Quickstart/Scenario1`.
+- Differential test: the bisect-based `on_duty` equals a plain scan of the shifts for every responder,
+  every 60 s of the day.
+
+---
+
+## Prompt 5: Phase 1 sentence into the report (2026-12-11, Claude Code in PyCharm)
+
+> add the suggestion in the report as I said and like I said make it short.
+
+**Response:** Claude added a shortened version of the Phase 1 SUGGESTION to section 1 of `report.md`
+(2 sentences, about 50 words), under the heading **Skills and shifts.**
+**What I did:** accepted; it is shorter than the suggestion.
+**How I checked it:** read it against the code: `Incident.required_skills`, `load_shifts`, the
+default [0, inf) in `Scenario`, and the identical A1 outputs from Prompt 4.
+
+---
+
 <!-- One entry per phase prompt (Phases 1-8), plus every follow-up that changed something:
      a bug you asked it to fix, a suggestion you rejected, a question about a concept.
      The report's Part 2 and the disclosure page need at least one case where YOU corrected

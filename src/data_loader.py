@@ -6,6 +6,8 @@ No AI happens here; this is the problem formulation that the later phases use:
   - road_probabilities.json (CPTs)               -> Bayes net, Notes 6
   - traffic_probabilities.json (HMM tables)      -> forward algorithm, Notes 8
 
+  - shifts.csv (optional, A2)                    -> duty constraint of the CSP (src/duty.py)
+
 Units: metres, metres/second, seconds. Deadlines are absolute times.
 Every check runs once at load time, so a data error fails here with a clear message instead of
 as a KeyError deep inside a later phase.
@@ -14,6 +16,8 @@ from __future__ import annotations
 
 import csv
 import json
+import math
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,6 +25,9 @@ from pathlib import Path
 # For the report models the OUTER key is the TRUE status, the inner key the REPORTED status.
 CPT = dict[str, dict[str, float]]
 Edge = tuple[str, str]  # (from, to): roads are directed, A->B and B->A are different roads
+Shift = tuple[float, float]  # half-open on-duty interval [start, end) in seconds
+Shifts = dict[str, tuple[Shift, ...]]  # responder id -> its shifts, sorted by start, no overlaps
+ALWAYS_ON_DUTY: tuple[Shift, ...] = ((0.0, math.inf),)  # A1 scenarios: no shifts.csv
 
 # Report source in road_reports.csv -> key of its CPT in road_probabilities.json
 REPORT_SOURCES: dict[str, str] = {
@@ -89,14 +96,15 @@ class Responder:
 
 @dataclass(frozen=True)
 class Incident:
-    """@brief An incident that needs one responder with a given capability.
+    """@brief An incident that needs a set of skills (one or more, A2 multi-skill).
 
     @par Fields
     - id: incident id, e.g. "I1".
     - location: node of the incident.
     - priority: Critical, High, Medium or Low.
     - deadline: ABSOLUTE time (s) by which a responder should arrive.
-    - required_capability: capability the responder must have.
+    - required_capability: the raw CSV string, e.g. "First aid;Rescue" (kept for output).
+    - required_skills: that string split on ';' and stripped (computed, not a constructor argument).
     - timestamp: time (s) at which the incident becomes known.
     - time_required: handling duration on site (s).
     """
@@ -107,6 +115,12 @@ class Incident:
     required_capability: str
     timestamp: float  # time (s) the incident becomes known
     time_required: float  # handling duration on site (s)
+    required_skills: frozenset[str] = field(init=False)  # computed from required_capability
+
+    def __post_init__(self) -> None:
+        """@brief Split required_capability on ';' into the set required_skills."""
+        skills = frozenset(s.strip() for s in self.required_capability.split(";") if s.strip())
+        object.__setattr__(self, "required_skills", skills)  # frozen dataclass: set it once here
 
 
 @dataclass(frozen=True)
@@ -163,6 +177,8 @@ class Scenario:
     - traffic_obs: (from, to) -> observed levels ordered by observation_nr; absent = no data.
     - road_model, traffic_model: the probability tables.
     - out_edges: node id -> outgoing roads (adjacency list for search), built automatically.
+    - shifts: responder id -> sorted [start, end) on-duty intervals; None (no shifts.csv) means every
+      responder is always on duty, [0, inf).
     """
     nodes: dict[str, Node]
     roads: dict[Edge, Road]
@@ -173,9 +189,12 @@ class Scenario:
     road_model: RoadModel
     traffic_model: TrafficModel
     out_edges: dict[str, list[Road]] = field(default_factory=dict)  # adjacency list for search
+    shifts: Shifts | None = None  # None = no shifts.csv: everyone always on duty
 
     def __post_init__(self) -> None:
-        """@brief Build the adjacency list out_edges from the roads."""
+        """@brief Build the adjacency list out_edges; default shifts to always on duty."""
+        if self.shifts is None:
+            self.shifts = {r.id: ALWAYS_ON_DUTY for r in self.responders}
         for node_id in self.nodes:
             self.out_edges[node_id] = []
         for road in self.roads.values():
@@ -383,35 +402,66 @@ def load_traffic_model(path: Path) -> TrafficModel:
     return model
 
 
-def load_scenario(folder: str | Path) -> Scenario:
-    """@brief Load and validate a complete scenario folder.
+def load_shifts(path: Path, responder_ids: list[str]) -> Shifts:
+    """@brief Load shifts.csv: per responder a sorted tuple of [start, end) intervals.
 
-    Besides the per-file checks, it checks cross-file consistency (every responder, incident, report
-    and observation refers to an existing node or road) and fails fast on unknown values such as a
-    misspelled status "Blockd".
-    @param folder Scenario folder, e.g. Scenarios/small.
-    @return The validated Scenario.
+    A shift includes shift_start and ends just before shift_end. A responder without rows is never on
+    duty; that is allowed but suspicious, so it gives a warning.
+    @param path Path to shifts.csv.
+    @param responder_ids The ids from responders.csv.
+    @return Responder id -> sorted shifts (every responder id is a key).
+    @exception ValueError For start >= end, an unknown responder id or overlapping shifts.
+    """
+    known = set(responder_ids)
+    intervals: dict[str, list[Shift]] = {rid: [] for rid in responder_ids}
+    for row in _read_csv(path):
+        rid, start, end = row["responder_id"], float(row["shift_start"]), float(row["shift_end"])
+        if rid not in known:
+            raise ValueError(f"shifts.csv: unknown responder {rid!r}")
+        if not start < end:
+            raise ValueError(f"shifts.csv: {rid} has shift [{start:g}, {end:g}) with start >= end")
+        intervals[rid].append((start, end))
+    shifts: Shifts = {}
+    for rid, ivs in intervals.items():
+        ivs.sort()
+        for (s1, e1), (s2, e2) in zip(ivs, ivs[1:]):
+            if s2 < e1:  # [s1, e1) and [s2, e2) share time; touching (s2 == e1) is fine
+                raise ValueError(f"shifts.csv: {rid} has overlapping shifts "
+                                 f"[{s1:g}, {e1:g}) and [{s2:g}, {e2:g})")
+        if not ivs:
+            warnings.warn(f"shifts.csv has no rows for {rid}: it is never on duty")
+        shifts[rid] = tuple(ivs)
+    return shifts
+
+
+def load_city(folder: str | Path) -> Scenario:
+    """@brief Load and validate everything except incidents.csv (the incidents list is empty).
+
+    Generator runs need only the city: their incidents arrive one by one through release_until(t).
+    Optional shifts.csv: absent (A1 scenarios) means every responder is always on duty.
+    @param folder Scenario folder, e.g. data/Quickstart/Scenario1 or generator/city.
+    @return A validated Scenario with incidents == [].
     @exception ValueError For any inconsistency in the data.
     """
     folder = Path(folder)
     nodes, roads = load_graph(folder / "city_graph.json")
+    responders = load_responders(folder / "responders.csv")
+    shifts_path = folder / "shifts.csv"
     scenario = Scenario(
         nodes=nodes,
         roads=roads,
-        responders=load_responders(folder / "responders.csv"),
-        incidents=load_incidents(folder / "incidents.csv"),
+        responders=responders,
+        incidents=[],
         reports=load_reports(folder / "road_reports.csv"),
         traffic_obs=load_traffic_observations(folder / "observed_traffic.csv"),
         road_model=load_road_model(folder / "road_probabilities.json"),
         traffic_model=load_traffic_model(folder / "traffic_probabilities.json"),
+        shifts=load_shifts(shifts_path, [r.id for r in responders]) if shifts_path.exists() else None,
     )
     # Cross-file consistency: everything must refer to existing nodes / roads.
     for r in scenario.responders:
         if r.start_location not in nodes:
             raise ValueError(f"responder {r.id} starts at unknown node {r.start_location}")
-    for i in scenario.incidents:
-        if i.location not in nodes:
-            raise ValueError(f"incident {i.id} at unknown node {i.location}")
     for edge in list(scenario.reports) + list(scenario.traffic_obs):
         if edge not in roads:
             raise ValueError(f"data refers to non-existent road {edge}")
@@ -430,4 +480,23 @@ def load_scenario(folder: str | Path) -> Scenario:
         for obs in seq:
             if obs not in traffic_levels:
                 raise ValueError(f"traffic observation on {edge}: unknown level {obs!r}")
+    return scenario
+
+
+def load_scenario(folder: str | Path) -> Scenario:
+    """@brief Load and validate a complete scenario folder: the city (load_city) plus incidents.csv.
+
+    Besides the per-file checks, it checks cross-file consistency (every responder, incident, report
+    and observation refers to an existing node or road) and fails fast on unknown values such as a
+    misspelled status "Blockd".
+    @param folder Scenario folder, e.g. Scenarios/small.
+    @return The validated Scenario.
+    @exception ValueError For any inconsistency in the data.
+    """
+    folder = Path(folder)
+    scenario = load_city(folder)
+    scenario.incidents = load_incidents(folder / "incidents.csv")
+    for i in scenario.incidents:
+        if i.location not in scenario.nodes:
+            raise ValueError(f"incident {i.id} at unknown node {i.location}")
     return scenario

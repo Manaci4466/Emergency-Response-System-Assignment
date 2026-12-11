@@ -61,6 +61,11 @@
        no-clairvoyance test, validator fault injection (list the fault types), baseline numbers
        (results/baseline.md). -->
 
+**Skills and shifts.** An incident now needs a set of skills, covered when the union of its team's
+capabilities contains that set. Shifts are half-open intervals [start, end): being on duty is
+checked separately from being free, and scenarios without a shift file keep everyone on duty, so the
+A1 results are unchanged.
+
 ## 2. Deep learning: demand forecast for waiting locations
 
 <!-- BUDGET: about 1.9 pages (about 800 words + 2 tables + 1 small loss-curve figure).

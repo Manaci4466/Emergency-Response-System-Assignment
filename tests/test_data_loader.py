@@ -121,3 +121,70 @@ def test_observation_numbers_must_be_consecutive(tmp_path: Path) -> None:
     # out of order in the file is fine: they are sorted by observation_nr
     f.write_text(header + "2,N1,N2,High\n1,N1,N2,Low\n3,N1,N2,Medium\n")
     assert load_traffic_observations(f)[("N1", "N2")] == ["Low", "High", "Medium"]
+
+
+# ---------------------------------------------------------------- Assignment 2 (Phase 1)
+
+CITY = Path(__file__).resolve().parent.parent / "generator" / "city"
+SHIFTS_HEADER = "responder_id,shift_start,shift_end\n"
+
+
+def test_a2_city_counts() -> None:
+    """The provided A2 city (CLAUDE.md known values); load_city needs no incidents.csv."""
+    from src.data_loader import load_city
+    city = load_city(CITY)
+    assert (len(city.nodes), len(city.roads), len(city.responders)) == (150, 558, 30)
+    assert sum(len(v) for v in city.shifts.values()) == 70
+    assert city.incidents == []
+    assert set(city.shifts) == {r.id for r in city.responders}
+    assert city.shifts["R4"] == ((0.0, 3600.0), (10800.0, 25200.0), (32400.0, 43200.0))
+
+
+def test_required_skills_split() -> None:
+    from src.data_loader import Incident
+    inc = Incident("I1", "N1", "High", 100.0, "First aid;Rescue", 0.0, 10.0)
+    assert inc.required_skills == {"First aid", "Rescue"}
+    assert inc.required_capability == "First aid;Rescue"  # raw string kept for output
+    assert Incident("I2", "N1", "Low", 1.0, " CPR ; ", 0.0, 1.0).required_skills == {"CPR"}
+
+
+def test_a1_scenarios_are_always_on_duty() -> None:
+    """No shifts.csv -> every responder has the single shift [0, inf)."""
+    import math
+    s = load_scenario(SCENARIOS / "small")
+    assert s.shifts == {r.id: ((0.0, math.inf),) for r in s.responders}
+    assert all(len(i.required_skills) == 1 for i in s.incidents)
+
+
+@pytest.mark.parametrize(
+    "rows, message",
+    [
+        ("R1,100,100\n", "start >= end"),
+        ("R1,200,100\n", "start >= end"),
+        ("R9,0,100\n", "unknown responder"),
+        ("R1,0,100\nR1,50,150\n", "overlapping"),
+        ("R1,50,150\nR1,0,100\n", "overlapping"),  # unsorted in the file: still detected
+    ],
+)
+def test_malformed_shifts_raise(tmp_path: Path, rows: str, message: str) -> None:
+    from src.data_loader import load_shifts
+    f = tmp_path / "shifts.csv"
+    f.write_text(SHIFTS_HEADER + rows)
+    with pytest.raises(ValueError, match=message):
+        load_shifts(f, ["R1", "R2"])
+
+
+def test_shifts_sorted_touching_and_missing(tmp_path: Path) -> None:
+    from src.data_loader import load_shifts
+    f = tmp_path / "shifts.csv"
+    f.write_text(SHIFTS_HEADER + "\nR1,100,200\nR1,0,100\n")  # touching is fine, blank line skipped
+    with pytest.warns(UserWarning, match="R2"):  # R2 has no rows: never on duty, with a warning
+        shifts = load_shifts(f, ["R1", "R2"])
+    assert shifts == {"R1": ((0.0, 100.0), (100.0, 200.0)), "R2": ()}
+
+
+def test_shifts_csv_is_loaded_by_load_scenario(tmp_path: Path) -> None:
+    folder = tmp_path / "small"
+    shutil.copytree(SCENARIOS / "small", folder)
+    (folder / "shifts.csv").write_text(SHIFTS_HEADER + "R1,0,10\nR2,0,10\nR3,0,10\nR4,5,10\n")
+    assert load_scenario(folder).shifts["R4"] == ((5.0, 10.0),)

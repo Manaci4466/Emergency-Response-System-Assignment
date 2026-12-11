@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-COPY = ["src", "tests", "run.py", "pyproject.toml", "Scenarios"]
+COPY = ["src", "tests", "run.py", "pyproject.toml", "Scenarios", "generator"]
 
 
 @dataclass(frozen=True)

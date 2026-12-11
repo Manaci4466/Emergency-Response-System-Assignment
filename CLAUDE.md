@@ -134,7 +134,9 @@ These A1 decisions still hold unless replaced below:
   shift starts. Travel home is not modelled. Every gap between shifts in this roster is 7200 s; the
   longest expected trip between two nodes is 1350 s (1131 s from a base) and the longest time_required
   over all 130 generated days is 2400 s, so 1350 + 2400 < 7200 and a job cannot run into the next
-  shift. Assert this instead of handling it.
+  shift. A responder may only join a team whose finish is before that responder's next shift start.
+  For a single responder this always holds (1350 + 2400 < 7200); it can only bind when a teammate's
+  queue delays the team. Phase 2 implements it as part of the dispatch option.
 - **D6 Releases.** Poll `release_until(t)` every tick (1 s) and dispatch in the second of release.
   Incidents that cannot be assigned stay pending and are retried every tick until the end of the day.
   Run the CSP only when the pending pool is not empty AND something changed since the last attempt (a
