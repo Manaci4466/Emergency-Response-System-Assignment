@@ -1,0 +1,41 @@
+System statistics:
+
+ * 414 incidents handled
+ * 30 responders used
+ * Average response time: 2403.4 s
+ * Deadlines met: 39.5%
+
+Details (policy csp, tau 0.5, unobserved traffic 1.0):
+ * Incidents in scenario: 420 (handled 414, unhandled 6)
+ * On time: 166 / 420
+ * Critical on time: 8/63
+ * Priority-weighted missed (late or unhandled): 978
+ * Per priority (total / handled / on time):
+     Critical 63 / 60 / 8  (12.7% on time)
+     High     124 / 122 / 40  (32.3% on time)
+     Medium   160 / 159 / 73  (45.6% on time)
+     Low      73 / 73 / 45  (61.6% on time)
+ * Late incidents: I6 (+365.5 s), I7 (+217.3 s), I9 (+494.6 s), I10 (+1242.3 s), I11 (+505.8 s), I12 (+2151.5 s), I13 (+537.5 s), I16 (+1334.0 s), I18 (+292.2 s), I19 (+2744.3 s), I21 (+1454.8 s), I22 (+649.1 s), I23 (+2651.5 s), I25 (+4717.2 s), I26 (+4681.7 s), I31 (+5667.4 s), I35 (+770.6 s), I37 (+400.2 s), I38 (+82.5 s), I39 (+2530.9 s), I42 (+1924.9 s), I43 (+2057.3 s), I46 (+3347.8 s), I47 (+504.0 s), I51 (+2205.2 s), I53 (+1568.6 s), I54 (+343.0 s), I56 (+2750.0 s), I61 (+550.4 s), I65 (+1342.3 s), I73 (+568.7 s), I74 (+828.9 s), I75 (+48.3 s), I76 (+1041.5 s), I77 (+1102.0 s), I78 (+462.5 s), I79 (+2073.1 s), I80 (+710.6 s), I82 (+978.0 s), I84 (+697.7 s), I85 (+1969.4 s), I87 (+1320.0 s), I88 (+1270.7 s), I89 (+624.0 s), I90 (+3297.9 s), I91 (+1563.2 s), I92 (+782.9 s), I94 (+770.8 s), I95 (+1625.5 s), I96 (+237.0 s), I97 (+2824.9 s), I98 (+3625.5 s), I99 (+3429.6 s), I102 (+2894.5 s), I105 (+1154.9 s), I106 (+62.6 s), I107 (+1947.2 s), I108 (+1787.1 s), I109 (+1348.5 s), I110 (+3666.5 s), I111 (+1627.9 s), I113 (+1651.5 s), I115 (+3481.8 s), I116 (+3942.7 s), I117 (+3779.8 s), I118 (+4559.6 s), I119 (+5082.9 s), I120 (+4182.7 s), I122 (+3002.0 s), I125 (+3590.2 s), I126 (+3869.9 s), I127 (+6091.0 s), I129 (+5518.9 s), I130 (+3432.4 s), I131 (+4704.9 s), I132 (+4300.0 s), I133 (+4156.7 s), I134 (+4708.9 s), I135 (+7571.0 s), I136 (+8015.3 s), I137 (+9787.9 s), I139 (+5227.2 s), I140 (+4383.0 s), I141 (+3925.1 s), I143 (+6923.2 s), I144 (+6301.4 s), I145 (+5769.3 s), I146 (+7927.3 s), I149 (+2907.0 s), I150 (+5096.4 s), I153 (+7398.4 s), I154 (+7701.6 s), I157 (+12619.3 s), I164 (+7315.8 s), I169 (+707.3 s), I170 (+4016.4 s), I172 (+3.4 s), I174 (+916.8 s), I175 (+119.4 s), I179 (+1138.4 s), I180 (+232.4 s), I182 (+7270.2 s), I185 (+3641.3 s), I186 (+1160.6 s), I187 (+1098.5 s), I189 (+892.4 s), I190 (+213.8 s), I194 (+463.9 s), I196 (+776.7 s), I197 (+753.7 s), I198 (+155.4 s), I200 (+1559.5 s), I201 (+1224.1 s), I202 (+2282.2 s), I203 (+238.2 s), I204 (+977.7 s), I205 (+956.7 s), I206 (+1542.9 s), I207 (+1830.4 s), I208 (+1710.1 s), I209 (+3242.9 s), I211 (+4135.6 s), I212 (+5408.7 s), I217 (+2659.9 s), I219 (+300.0 s), I221 (+401.7 s), I222 (+1935.8 s), I223 (+1435.9 s), I224 (+1927.7 s), I225 (+2253.7 s), I226 (+2206.6 s), I227 (+2355.8 s), I228 (+1350.2 s), I229 (+1621.8 s), I230 (+2581.4 s), I231 (+2056.8 s), I232 (+3257.3 s), I233 (+2645.6 s), I235 (+2311.6 s), I236 (+4115.4 s), I237 (+6194.1 s), I239 (+2007.8 s), I240 (+7358.9 s), I241 (+8882.5 s), I242 (+9291.6 s), I243 (+2277.6 s), I244 (+2519.0 s), I246 (+4249.8 s), I247 (+1291.2 s), I249 (+3085.2 s), I252 (+1377.1 s), I254 (+4160.2 s), I255 (+1470.1 s), I256 (+4828.3 s), I257 (+1456.1 s), I258 (+1229.0 s), I259 (+4026.5 s), I260 (+2740.3 s), I261 (+3142.4 s), I263 (+4494.1 s), I264 (+6526.6 s), I265 (+5252.6 s), I267 (+8428.0 s), I269 (+4633.0 s), I270 (+4900.9 s), I271 (+6014.2 s), I273 (+5337.1 s), I274 (+1707.3 s), I276 (+5427.4 s), I277 (+5785.0 s), I278 (+31.6 s), I281 (+103.5 s), I282 (+537.4 s), I287 (+139.7 s), I289 (+350.8 s), I290 (+1106.0 s), I291 (+1366.2 s), I293 (+45.2 s), I294 (+631.6 s), I295 (+878.4 s), I296 (+571.1 s), I297 (+1899.3 s), I298 (+1672.1 s), I299 (+2542.5 s), I301 (+477.3 s), I302 (+103.3 s), I303 (+1416.2 s), I304 (+138.9 s), I305 (+2210.6 s), I307 (+1301.5 s), I308 (+1143.9 s), I309 (+2666.1 s), I310 (+3529.0 s), I312 (+4123.0 s), I313 (+6344.0 s), I314 (+907.6 s), I315 (+2313.2 s), I316 (+1669.5 s), I317 (+1259.2 s), I318 (+758.3 s), I319 (+7999.5 s), I320 (+1241.4 s), I321 (+2438.9 s), I324 (+36.1 s), I327 (+59.7 s), I328 (+1252.5 s), I329 (+1875.6 s), I330 (+1145.1 s), I331 (+1298.6 s), I332 (+2474.4 s), I333 (+2284.9 s), I334 (+446.9 s), I335 (+3141.6 s), I336 (+2655.7 s), I337 (+1751.1 s), I338 (+3953.1 s), I341 (+2881.5 s), I342 (+4273.4 s), I344 (+3318.7 s), I345 (+5046.8 s), I346 (+711.7 s), I347 (+3769.0 s), I348 (+4850.9 s), I349 (+5456.6 s), I350 (+7379.4 s), I352 (+6002.7 s), I353 (+6344.9 s), I354 (+7265.0 s), I356 (+24.2 s), I357 (+2918.1 s), I358 (+3060.4 s), I359 (+5267.7 s), I365 (+101.2 s), I366 (+3005.7 s), I367 (+266.9 s), I369 (+64.4 s), I380 (+634.5 s), I381 (+220.3 s), I383 (+2432.4 s), I385 (+2356.5 s), I390 (+1757.4 s), I395 (+134.6 s), I398 (+2559.9 s), I401 (+266.8 s), I405 (+585.7 s), I407 (+355.6 s), I411 (+978.8 s), I416 (+398.8 s)
+ * Unhandled incidents: I400, I412, I413, I414, I415, I418
+ * Route search: A*, h = straight-line distance / 30 m/s (admissible, consistent)
+
+Assignment 2 details:
+ * Deadlines met, 1-skill incidents: 127 / 239 (53.1%)
+ * Deadlines met, 2-skill incidents: 39 / 181 (21.5%)
+ * Unhandled at end of day: 6
+ * Overtime (work after shift end): 40099.4 s
+ * Team sizes: 390 x size 1, 24 x size 2
+ * Moves: 0 (total move time 0.0 s)
+ * Allocation rounds: 456; with >= 2 incidents: 138; with a shared responder: 4
+
+Definitions:
+ * Units: seconds (s). Times are absolute simulation times from t = 0.
+ * Incidents handled: incidents with an assigned responder.
+ * Responders used: distinct responders with at least one assignment.
+ * Average response time: mean of (arrival - incident timestamp) over handled incidents only.
+ * Deadlines met: on-time arrivals (arrival <= deadline) / ALL incidents; unhandled incidents count as missed.
+ * Priority-weighted missed: sum of priority weights (Critical 8, High 4, Medium 2, Low 1) of late or unhandled incidents.
+ * All times are EXPECTED times under the model (Bayesian road status + HMM traffic), not observed ground truth.
+ * Team arrival: arrival of the LAST team member (all required skills on scene).
+ * Overtime: per team member, finish minus the end of the shift in which the job started, if > 0.
+ * Shared responder: two incidents of one round had a responder in common in their candidate teams; only then can the CSP's fixed (MRV) job order miss a better plan.

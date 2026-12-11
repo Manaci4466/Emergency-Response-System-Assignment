@@ -76,6 +76,11 @@ unservable incidents wait in a pending pool, retried when a responder frees up o
 a generated day only 4 of 456 rounds had two incidents competing for one responder, the only case
 where the CSP's fixed job order can miss a better plan.
 
+**Validator.** It recomputes each plan from the raw files without planner code: team arrival = last
+member, skill cover, duty, the next-shift rule, path starts, overlaps and statistics. Eight injected
+faults are each caught with exactly the expected error; the frozen baseline (39.5% deadlines met,
+results/baseline.md) has none.
+
 ## 2. Deep learning: demand forecast for waiting locations
 
 <!-- BUDGET: about 1.9 pages (about 800 words + 2 tables + 1 small loss-curve figure).

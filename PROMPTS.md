@@ -356,6 +356,56 @@ test the LLM had wrongly reported as done. Claude will update the list after eve
 
 ---
 
+## Prompt 12: D5 check + Phase 4, validator v2 and baseline freeze (2026-12-11, Claude Code in PyCharm)
+
+> Also check D5: every member's finish (team arrival + time_required) is before its next shift start, and all members of one incident share the same team arrival.
+>
+> Phase 4 (validator v2 + baseline freeze). Follow CLAUDE.md. Explain the plan in at most 5 lines first.
+> 1. Extend src/validator.py WITHOUT importing allocation, simulator or duty (re-implement the duty check in a few lines; it may use data_loader and cost_model). Checks: four-key schema; per incident the union of member capabilities covers required_skills; each member is on duty at its start; start >= incident timestamp; no responder has overlapping activities (jobs, and moves from moves.json); every path is a chain of usable roads that starts where the responder is at that moment (base at its first shift or at the start of a later shift, otherwise the last incident or move destination); arrival = start + path time; work starts at the team's last arrival; finish = that + time_required; statistics recomputed and compared with statistics.txt.
+> 2. Fault-injection tests, one per rule, each giving exactly the expected error code: skill not covered, off-duty start, start before timestamp, overlap, wrong path start after a shift change, wrong path start after a move, broken path, statistics mismatch.
+> 3. Baseline freeze: run csp with --reposition none on data/Quickstart/Scenario1 and on the 3 A1 scenarios; write results/baseline/<name>/ (plan, moves, statistics) and results/baseline.md (a table written by the script, no conclusions).
+> End with: pytest output, validator output on all baseline runs (0 errors required), a 5-line summary, SUGGESTION sentences.
+
+**Response:** Claude rewrote `src/validator.py`. It imports nothing from allocation, simulator, search
+or duty; the shift checks are re-implemented as plain scans.
+- **Teams and D5:** per-team skill cover; team arrival = the latest member's arrival, recomputed from
+  each path; new error codes `off_duty`, `next_shift` (D5) and `move_arrival`.
+- **Timeline:** one timeline per responder over jobs and moves, giving the path start (the base after
+  a shift change, otherwise the last incident or move end) and the overlap check.
+- **Statistics:** recomputed from team arrivals; the Assignment 2 block (skill groups, unhandled,
+  overtime, team sizes, moves) is checked too.
+- **run.py** passes moves.json to the validator.
+- **Tests:**
+  - 7 fault injections on the generated day (seed 42, training day 0), each giving exactly its code;
+  - a D5 fault (`next_shift`);
+  - an A2 statistics mismatch;
+  - a real-day test that all members share one team arrival (= the latest member arrival) and finish
+    before their next shift.
+- **Baseline:** `tools/freeze_baseline.py` writes `results/baseline/` and `results/baseline.md`.
+- **Mutation sweep:** three validator mutants re-pointed at the rewritten lines.
+
+**What I did:** accepted.
+
+**How I checked it:**
+- pytest: 178 passed, 1 skipped. The mutation sweep catches 35/35 mutants.
+- The validator gives 0 errors on all four baseline runs.
+- The small, medium and large baselines are byte-identical to the committed A1 results.
+- The A1 fault-injection tests still give their codes.
+
+---
+
+## Prompt 13: Phase 4 sentences into the report (2026-12-11, Claude Code in PyCharm)
+
+> add the suggestion in the report and keep it short
+
+**Response:** Claude added a shortened version of the Phase 4 SUGGESTION to section 1 of `report.md`
+(2 sentences), under the heading **Validator.**, citing results/baseline.md.
+**What I did:** accepted.
+**How I checked it:** read it against `src/validator.py`, the fault table from
+`tests/test_validator.py`, and results/baseline.md (39.5%, 0 errors).
+
+---
+
 <!-- One entry per phase prompt (Phases 1-8), plus every follow-up that changed something:
      a bug you asked it to fix, a suggestion you rejected, a question about a concept.
      The report's Part 2 and the disclosure page need at least one case where YOU corrected

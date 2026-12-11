@@ -171,11 +171,13 @@ def main(argv: list[str] | None = None) -> int:
 
     # Validate what was WRITTEN, read back from disk, with the independent validator.
     plan = json.loads((out / "plan.json").read_text())
+    moves = json.loads((out / "moves.json").read_text())
     errors, warnings = validate(plan, scenario, tau=args.tau,
-                                unobserved_traffic=args.unobserved_traffic)
+                                unobserved_traffic=args.unobserved_traffic, moves=moves)
     if not errors:  # the statistics check assumes a schema-valid plan
         errors += check_statistics(plan, scenario, (out / "statistics.txt").read_text(),
-                                   tau=args.tau, unobserved_traffic=args.unobserved_traffic)
+                                   tau=args.tau, unobserved_traffic=args.unobserved_traffic,
+                                   moves=moves)
     for issue in errors:
         print(f"  ERROR {issue.code}: {issue.message}")
     print(f"plan valid: {len(errors)} errors, {len(warnings)} warnings")

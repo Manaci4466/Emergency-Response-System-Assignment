@@ -109,13 +109,13 @@ MUTANTS: list[Mutant] = [
     Mutant("run.py", '"path": list(a.path), "time": a.start}', '"path": list(a.path), "time": a.arrival}',
            "plan time = arrival instead of start"),
     # ---------------------------------------------------------------- phase 7: validator
-    Mutant("src/validator.py", "            if free_at is not None and job.time < free_at - TOLERANCE:",
+    Mutant("src/validator.py", "            if free_at is not None and act.time < free_at - TOLERANCE:",
            "            if False:", "validator: no overlap check"),
-    Mutant("src/validator.py", "            location = job.incident.location\n", "            pass\n",
-           "validator forgets the responder moved"),
+    Mutant("src/validator.py", "            location, free_at = act.destination, act.end",
+           "            free_at = act.end", "validator forgets the responder moved"),
     Mutant("src/validator.py", "total += c.base * c.status_mult * c.traffic_mult", "total += c.base",
            "validator ignores the multipliers"),
-    Mutant("src/validator.py", "            elif not costs[(a, b)].usable:", "            elif False:",
+    Mutant("src/validator.py", "        elif not costs[(a, b)].usable:", "        elif False:",
            "validator accepts blocked roads"),
     # ---------------------------------------------------------------- phase 8: experiments
     Mutant("src/experiments.py", '                if stranded or any(world_status[e] == "Blocked" for e in route):',
