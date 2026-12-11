@@ -61,25 +61,57 @@
        no-clairvoyance test, validator fault injection (list the fault types), baseline numbers
        (results/baseline.md). -->
 
-**Skills and shifts.** An incident now needs a set of skills, covered when the union of its team's
-capabilities contains that set. Shifts are half-open intervals [start, end): being on duty is
-checked separately from being free, and scenarios without a shift file keep everyone on duty, so the
-A1 results are unchanged.
+<!-- Part 1 text: the student's own answers (Prompt 16), corrected and refined by Claude Code
+     without new claims; every number is from the file named in brackets. -->
 
-**Teams.** The CSP's values are now minimal teams of on-duty responders that together cover the
-skills; a team arrives with its last member. Plans are ranked by weighted lateness, then team size,
-then response time, so two units are never sent when one is on time. The A1 bound still holds:
-extra jobs, duty and shift changes only delay or remove options.
+**Before.** My Assignment 1 code compared the required skill as one string, so an incident needing
+"Medical emergency;Rescue" never matched any responder: on the example day it handled 239 of 420
+incidents and dropped all 181 two-skill incidents. It also ignored shifts, so 81 of its 239 jobs
+started while the responder was off duty. The old validator still reported 0 errors, because it
+only checked the A1 rules and did not know about skill sets or shifts (results/a1_before.txt).
 
-**Releases.** The planner sees incidents only through release_until(t), polled every second;
-unservable incidents wait in a pending pool, retried when a responder frees up or a shift starts. On
-a generated day only 4 of 456 rounds had two incidents competing for one responder, the only case
-where the CSP's fixed job order can miss a better plan.
+**What stayed the same.** The road and traffic inputs have the same form and meaning as in A1; what
+changed are the incidents, the skills and the shifts. So the Bayes net, the HMM, the cost model, A*,
+the CSP structure (backtracking, MRV, forward checking, branch and bound) and the commit policy are
+unchanged, and the A1 scenarios still give exactly the A1 results (28.6 / 91.7 / 65.0%).
 
-**Validator.** It recomputes each plan from the raw files without planner code: team arrival = last
-member, skill cover, duty, the next-shift rule, path starts, overlaps and statistics. Eight injected
-faults are each caught with exactly the expected error; the frozen baseline (39.5% deadlines met,
-results/baseline.md) has none.
+| Component | A1 | A2 change |
+|---|---|---|
+| data_loader | one skill string | skill sets, optional shifts.csv, load_city |
+| duty (new) | – | on duty = inside a shift [start, end); separate from free |
+| allocation | one responder per incident | minimal-cover teams, duty-aware options, objective + team size, one route cache per day |
+| simulator | one round per CSV timestamp | release_until every second, pending pool, reposition hook |
+| statistics | 4 statistics + details | + per skill count, overtime, team sizes, moves, round counts |
+| validator | A1 rules | skill cover, duty, next-shift rule, path starts after shift changes and moves |
+
+**Teams and D3.** A team is the smallest set of on-duty responders that together have all skills;
+it arrives when its last member arrives. The objective ranks lateness first and team size before
+response time: a second unit stays busy for the whole job, so if one unit is already on time, the
+second one should stay free for the next incident. On 5 training days this order met 48.2% of the
+deadlines against 36.6% for the A1 order, and it was best on every day
+(results/diagnostics/d3_objective.md).
+
+**Shifts (D4, D5).** A job may only start while the responder is on duty, but it may run past the
+end of the shift. If that were forbidden, no responder could take a job near the end of its shift
+and they would stand idle exactly then; the price is overtime (40099 s on the example day,
+results/baseline/Scenario1/statistics.txt). At the start of a new shift a responder leaves from its
+base.
+
+**Releases.** The planner only sees incidents that release_until(t) has released, checked every
+second. Incidents that cannot be assigned yet wait in a pending pool and are retried when a responder
+becomes free or a shift starts.
+
+**Why the score dropped.** Deadlines met fell from 55.0% (old code) to 39.5% because the A2 rules
+are stricter, not because the planner got worse. For single-skill incidents on the example day:
+53.1% with all rules, 82.8% when shifts are ignored, 89.1% when the two-skill incidents are removed,
+and 96.7% with both, which is exactly the A1 result. Fewer responders on duty and the extra
+two-skill work both matter, shifts the most (results/diagnostics/attribution.md).
+
+**Tests.** The A1 scenarios are reproduced byte for byte; the CSP equals a brute force on the 12 of
+20 random rounds without a shared responder; replaying the CSV and asking the generator give the
+same plan; changing future incidents never changes earlier assignments; and the new validator
+catches 8 injected fault types, including an off-duty start, which the old validator could not see
+(tests/; results/baseline.md: 0 errors).
 
 ## 2. Deep learning: demand forecast for waiting locations
 
@@ -166,14 +198,27 @@ results/baseline.md) has none.
         PROMPTS.md when they happen).
      5. One sentence: all reported tests and results were run and inspected by you. -->
 
-**Decisions I changed and LLM output I corrected** (details in PROMPTS.md):
-- D3 and D10 (Prompt 3): the LLM's review showed that response time before team size wastes scarce
-  skills, and that queueing behind a move can add 900 s, so I reordered D3 and made moves
-  interruptible.
-- D5 (Prompts 3–4): the LLM corrected my numbers (longest trip 1350 s, not 1131 s; time_required up
-  to 2400 s). I then replaced my "assert it never happens" with a real constraint, because a waiting
-  team member can overrun.
+**Decisions I changed and LLM output I corrected** (details in PROMPTS.md). The decisions are
+mine; the suggestions came from Claude chat or Claude Code, as marked.
+- D10 (Prompt 3): Claude Code's review showed that queueing a dispatch behind a move can add up to
+  900 s, so I made moves interruptible.
+- D3 (Prompts 3, 10): after Claude Code's review I put team size before response time. One unit
+  instead of two leaves capacity for the next incidents; it does not save scarce skills (R5/R10 are
+  used alone 64 times vs 21 with the A1 order). Claude chat later suspected the new order hurt, so I
+  tested 4 objectives on 5 training days: the new order was best on every day, and I kept it.
+- D5 (Prompts 3–4): the 1131 s bound came from Claude chat; Claude Code corrected it to 1350 s
+  (longest node-to-node trip) and time_required to 2400 s. Claude chat then proposed replacing the
+  assertion with a constraint, because a waiting team member can overrun; I accepted that.
 - CSP vs brute force (Prompt 6): 5 of 20 rounds differed. I kept MRV, the documented A1 limitation,
-  instead of the LLM's exhaustive-order alternative, and the test now reports the gap.
-- Golden test (Prompt 8): the LLM had reported the A1 golden test as done, but it had only compared
-  files by hand. It added the real test when I asked for the shared-round report.
+  instead of Claude Code's exhaustive-order alternative, and the test now reports the gap.
+- Golden test (Prompt 8): Claude Code had reported the A1 golden test as done, but it had only
+  compared files by hand. It added the real test when I asked for the shared-round report.
+- Score drop (Prompts 8, 10): Claude Code blamed the drop from 55.0% to 39.5% mainly on off-duty
+  starts; my attribution run showed that shifts and two-skill demand both matter.
+- Part 1 text (Prompt 16): written from my own answers; Claude Code corrected three of them (the
+  old validator was independent but knew only A1 rules; the score dropped because the rules are
+  stricter, not because the system got more efficient; the pending pool holds incidents, not
+  responders) and refined the language, without new claims.
+- Test expectations (Prompt 14): two hand-computed values in Claude Code's new tests were wrong (a
+  feature window count, too few epochs for a toy MLP). The test run caught both, and only the tests
+  were corrected.
