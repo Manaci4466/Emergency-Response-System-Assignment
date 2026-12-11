@@ -120,27 +120,38 @@ These A1 decisions still hold unless replaced below:
   skills. Team arrival = the latest member arrival ("all skills on scene"). The incident is late iff
   team arrival > deadline. Work starts at team arrival. Every member is busy until finish = team
   arrival + time_required, and is then at the incident location. Each member has its own plan entry
-  (own path, own start) with the shared incident_id.
+  (own path, own start) with the shared incident_id. A member is busy from its own start until the
+  team's finish, including any wait on scene. Response time is per incident: team arrival − timestamp.
 - **D2 Minimal covers.** A team never contains a member that adds no new skill, so team size <= the
   number of required skills.
-- **D3 CSP objective**, lexicographic: (priority-weighted late, total response time, total team size).
+- **D3 CSP objective**, lexicographic: (priority-weighted late, total team size, total response time):
+  never send two units when one arrives on time.
 - **D4 On duty vs free.** On duty = inside a shift [start, end). Free = no job or move in progress. A
   job may only START while the responder is on duty; it may continue after the shift ends (overtime,
-  reported as a statistic).
+  reported as a statistic). Start = departure time, also for queued jobs: max(now, free_at) must lie
+  inside a shift.
 - **D5 Shift change.** After a shift ends, the responder is at its base (start_location) when its next
-  shift starts. Travel home is not modelled.
+  shift starts. Travel home is not modelled. Every gap between shifts in this roster is 7200 s; the
+  longest expected trip between two nodes is 1350 s (1131 s from a base) and the longest time_required
+  over all 130 generated days is 2400 s, so 1350 + 2400 < 7200 and a job cannot run into the next
+  shift. Assert this instead of handling it.
 - **D6 Releases.** Poll `release_until(t)` every tick (1 s) and dispatch in the second of release.
   Incidents that cannot be assigned stay pending and are retried every tick until the end of the day.
+  Run the CSP only when the pending pool is not empty AND something changed since the last attempt (a
+  new release, a responder became free, a shift started). All A1 incidents were handled, so retrying
+  cannot change the golden results.
 - **D7 Commitment.** Assignments are committed immediately, with no pre-emption (as in A1).
 - **D8 Static costs.** Edge costs are static for the day (A1 decision 3), so there is one RouteCache per
   simulation.
-- **D9 Districts.** A 3 x 2 grid over the city's bounding box. The waiting node of a district = its node
-  with the lowest mean expected travel time to the other nodes of that district.
+- **D9 Districts.** A 3 x 2 grid over the city's bounding box. The waiting node of a district = its
+  node with the lowest mean expected travel time to the other nodes of that district. Mean travel time
+  FROM the waiting node to the other nodes of its district, on directed roads.
 - **D10 Learning decision.** Every 300 s, idle units (on duty, free, not moving) are spread over the
   districts in proportion to the forecast next-hour demand for their vehicle type. Trips longer than
-  900 s are not made. A move ends at the district's waiting node, and a dispatch during a move queues
-  behind it. Baseline `none` = wait where the last job ended (A1 decision 8). `tod`, `persistence`
-  and `mlp` use the SAME rule with a different forecaster.
+  900 s are not made. A move ends at the district's waiting node. A move can be interrupted: a unit
+  dispatched during a move starts from the next node on its move path, at the time it reaches that
+  node; moves.json records the shortened move. Baseline `none` = wait where the last job ended (A1
+  decision 8). `tod`, `persistence` and `mlp` use the SAME rule with a different forecaster.
 - **D11 Data.** Seed 42: 96 training + 24 validation days. Seed 73: 10 evaluation days. Demand scale 1.0.
 - **D12 No leakage.** See "No-leakage rules" above.
 

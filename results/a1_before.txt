@@ -1,0 +1,7 @@
+Unchanged A1 code (tag a1-submission) on data/Quickstart/Scenario1 (seed 42, training day 0)
+Command: python run.py data/Quickstart/Scenario1
+
+- Handled: 239 / 420. All 181 two-skill incidents are unhandled. Every single-skill incident is handled.
+- Deadlines met: 55.0% (231/420). Critical 12/63; weighted missed 792; average response 278.1 s.
+- Validator: 0 errors, 189 warnings (181 unhandled + 8 late). It also runs in 0.5 s.
+- 81 of the 239 assignments start while the responder is off duty.

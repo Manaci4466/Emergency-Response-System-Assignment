@@ -5,6 +5,4 @@ output/
 .idea
 # course notes: local reference only, never in the repo
 Notes *.pdf
-
 data/
-output/
