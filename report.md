@@ -71,6 +71,11 @@ skills; a team arrives with its last member. Plans are ranked by weighted latene
 then response time, so two units are never sent when one is on time. The A1 bound still holds:
 extra jobs, duty and shift changes only delay or remove options.
 
+**Releases.** The planner sees incidents only through release_until(t), polled every second;
+unservable incidents wait in a pending pool, retried when a responder frees up or a shift starts. On
+a generated day only 4 of 456 rounds had two incidents competing for one responder, the only case
+where the CSP's fixed job order can miss a better plan.
+
 ## 2. Deep learning: demand forecast for waiting locations
 
 <!-- BUDGET: about 1.9 pages (about 800 words + 2 tables + 1 small loss-curve figure).
@@ -155,3 +160,15 @@ extra jobs, duty and shift changes only delay or remove options.
         concrete case where the LLM output was wrong or incomplete and how you caught it (log these in
         PROMPTS.md when they happen).
      5. One sentence: all reported tests and results were run and inspected by you. -->
+
+**Decisions I changed and LLM output I corrected** (details in PROMPTS.md):
+- D3 and D10 (Prompt 3): the LLM's review showed that response time before team size wastes scarce
+  skills, and that queueing behind a move can add 900 s, so I reordered D3 and made moves
+  interruptible.
+- D5 (Prompts 3–4): the LLM corrected my numbers (longest trip 1350 s, not 1131 s; time_required up
+  to 2400 s). I then replaced my "assert it never happens" with a real constraint, because a waiting
+  team member can overrun.
+- CSP vs brute force (Prompt 6): 5 of 20 rounds differed. I kept MRV, the documented A1 limitation,
+  instead of the LLM's exhaustive-order alternative, and the test now reports the gap.
+- Golden test (Prompt 8): the LLM had reported the A1 golden test as done, but it had only compared
+  files by hand. It added the real test when I asked for the shared-round report.

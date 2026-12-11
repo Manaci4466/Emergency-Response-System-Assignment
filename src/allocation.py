@@ -96,12 +96,15 @@ class AllocationStats:
     - late_weight: Σ priority weights of late (or forced-missed) incidents of the chosen plan.
     - response_time: Σ (team arrival - timestamp) of the chosen plan.
     - team_size: Σ team sizes of the chosen plan.
+    - shared_responder: at the start of the round, one responder appeared in teams of two different
+      incidents (the case where the MRV job order can make the CSP miss the optimum).
     """
     nodes: int  # teams tried (search nodes)
     hit_limit: bool  # True -> node limit reached, best solution found so far returned
     late_weight: float
     response_time: float
     team_size: int = 0
+    shared_responder: bool = False
 
 
 AllocationResult = tuple[list[Assignment], list[str], dict[str, ResponderState], AllocationStats]
@@ -293,6 +296,20 @@ class _Planner:
         return sorted(found, key=Team.sort_key)
 
 
+def shares_a_responder(teams_per_incident: Sequence[Sequence[Team]]) -> bool:
+    """@brief Whether one responder appears in the teams of two different incidents.
+    @param teams_per_incident For each incident of a round, its teams.
+    @return True if two incidents compete for a responder.
+    """
+    seen: set[str] = set()
+    for teams in teams_per_incident:
+        members = {m.responder_id for t in teams for m in t.members}
+        if seen & members:
+            return True
+        seen |= members
+    return False
+
+
 def _apply(states: dict[str, ResponderState], team: Team, location: str) -> dict[str, ResponderState]:
     """@brief New states after a team is sent: every member waits at the incident until `finish` (D1).
     @param states Current responder states.
@@ -361,6 +378,7 @@ def allocate(
     start_teams = {i.id: planner.teams(i, states) for i in incidents}
     unhandled = sorted((i.id for i in incidents if not start_teams[i.id]), key=id_key)
     variables = [i for i in incidents if start_teams[i.id]]
+    shared = shares_a_responder([start_teams[i.id] for i in variables])
 
     best_obj: Objective = NO_PLAN
     best: tuple[list[Team], list[Incident], list[str]] = ([], [], [])
@@ -424,10 +442,10 @@ def allocate(
         g_assign, g_unhandled, g_states, g_stats = greedy(scenario, costs, now, incidents, states,
                                                           routes)
         return g_assign, g_unhandled, g_states, AllocationStats(
-            nodes, True, g_stats.late_weight, g_stats.response_time, g_stats.team_size)
+            nodes, True, g_stats.late_weight, g_stats.response_time, g_stats.team_size, shared)
     teams_chosen, incs_chosen, skipped = best
     assignments = [a for inc, team in zip(incs_chosen, teams_chosen) for a in _assignments(inc, team)]
-    stats = AllocationStats(nodes, hit_limit, best_obj[0], best_obj[2], best_obj[1])
+    stats = AllocationStats(nodes, hit_limit, best_obj[0], best_obj[2], best_obj[1], shared)
     return (assignments, sorted(unhandled + skipped, key=id_key),
             _final_states(states, assignments, incidents), stats)
 
@@ -456,6 +474,7 @@ def greedy(
     unhandled: list[str] = []
     late_w = resp = 0.0
     size = 0
+    shared = shares_a_responder([planner.teams(i, sts) for i in incidents])
     for inc in sorted(incidents, key=lambda i: id_key(i.id)):
         options = planner.teams(inc, sts)
         if not options:
@@ -469,4 +488,5 @@ def greedy(
         resp += team.arrival - inc.timestamp
         size += team.size
     # nodes = one decision per incident (greedy never backtracks)
-    return assignments, unhandled, sts, AllocationStats(len(incidents), False, late_w, resp, size)
+    return assignments, unhandled, sts, AllocationStats(len(incidents), False, late_w, resp, size,
+                                                      shared)

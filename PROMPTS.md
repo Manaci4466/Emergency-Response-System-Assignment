@@ -254,6 +254,108 @@ lower-bound comment in `src/allocation.py`.
 
 ---
 
+## Prompt 8: commit Phase 2, test (b) gap report, Phase 3 releases and simulator v2 (2026-12-11, Claude Code in PyCharm)
+
+> commit phase 2
+> Before Phase 3: for test (b), report for the 8 shared-responder rounds how many are equal to the brute force and how many are worse, and by how much (late weight and seconds). Keep the assertion that plans are valid, but say in a comment that CSP >= brute force holds by construction. In Phase 3's statistics, also count per day the allocation rounds with at least 2 incidents, and the rounds where two incidents share a responder, so I can report how often this limitation can matter.
+>
+> Phase 3 (incident releases + simulator v2 + statistics v2 + run.py). Follow CLAUDE.md, D6-D8. Explain the plan in at most 5 lines first.
+> 1. src/incident_source.py: an IncidentSource protocol with release_until(t) -> list[Incident]. CsvReplay applies exactly the generator's rule (timestamp <= t, each incident once, t non-decreasing, else ValueError). GeneratorSource(seed, split, day, demand_scale) wraps generator/incident_generator.IncidentGenerator; do NOT edit the provided files (put generator/ on sys.path inside this module, because incident_generator imports demand_process by absolute name).
+> 2. Simulator: t = 0, tick, 2*tick, ... 43200 (tick default 1 s). Each step: released incidents join a pending pool; if the pool is not empty, run ONE allocation round over all pending incidents with the current responder states; assigned incidents leave the pool, the rest are retried next step; every reposition_interval seconds call a reposition hook (policy 'none' does nothing until Phase 6). The planner sees only released incidents, current states and public data.
+> 3. Statistics v2 per day: the A1 statistics (same definitions) + deadlines met for one- vs two-skill incidents + per priority + unhandled at end of day + total overtime (s) + team-size counts + number of moves and total move time (0 for now).
+> 4. run.py: 'python run.py <scenario folder>' (CSV replay, as in A1) or 'python run.py --generate --seed 42 --split training --day 0' (city from generator/city). Options --policy csp|greedy, --tick, --reposition none, --out. Writes plan.json (same four keys, one entry per team member), moves.json ([] for now) and statistics.txt, then runs the validator.
+> 5. Tests: (a) CsvReplay of data/Quickstart/Scenario1 and GeneratorSource(42, training, 0) release the same incidents and give the same plan; (b) no clairvoyance: in a copy of the day, change every incident with timestamp > T; all assignments that start <= T stay identical; (c) an incident whose skill has no on-duty holder stays pending and is assigned when a holder's shift starts; (d) the A1 scenario results are unchanged.
+> End with: pytest output, run.py console output for the Quickstart folder and for --generate, the runtime of one 12-hour day (target < 10 s; if slower, profile and tell me before optimising), a 5-line summary, SUGGESTION sentences.
+
+**Response:**
+- **Phase 2 commit:** on branch `phase-2-teams`, merged into main with `--no-ff` (not pushed).
+- **Test (b), 8 shared-responder rounds:**
+  - equal to the brute force on 3;
+  - worse on 5: +4 late weight / +3611 s, 0 / +2461 s, +4 / −1517 s, 0 / +864 s and +8 / +2878 s;
+  - team sizes always equal.
+
+  The gaps are now asserted. A comment says CSP ≥ brute force holds by construction. Every plan is
+  checked for validity (skills covered, duty, D5, team timing).
+- **Claude corrected its Phase 2 report.** Test (a), the A1 golden results, had only been checked by
+  diffing by hand; no pytest test covered it. It is now a real test: all six committed A1 result
+  folders are byte-identical.
+- **Phase 3 code:**
+  - `src/incident_source.py` (CsvReplay, GeneratorSource);
+  - a tick-loop simulator with a pending pool that retries only on a change (D6);
+  - `RoundStats.shared_responder`;
+  - statistics v2: team arrivals, a `DayStatistics` block that A1 folders don't print, and rounds
+    with ≥ 2 incidents or a shared responder;
+  - `run.py --generate` and `moves.json`.
+- **Mutation sweep:** the clairvoyance mutant now targets the release rule, and `results/` was added
+  to the sweep's copy list.
+
+**What I did:** accepted. *(fill in anything you change after reading it)*
+
+**How I checked it:**
+- pytest: 166 passed, 1 skipped. The mutation sweep catches 35/35 mutants.
+- The CSV replay and the generator release the same 420 incidents at the same seconds and give a
+  byte-identical plan.json.
+- One day runs in 0.65 s.
+- Quickstart: 414/420 handled, deadlines met 39.5% (A1 "before": 55.0%, with 81 off-duty starts),
+  456 allocation rounds, 138 with ≥ 2 incidents, 4 with a shared responder.
+- The validator still reports 249 errors (capability 176, duplicate 24, path_start 49), because it
+  does not know teams, skill sets or D5 yet. That is Phase 4.
+
+---
+
+## Prompt 9: Phase 3 sentences into the report (2026-12-11, Claude Code in PyCharm)
+
+> add the suggestion in the report and keep it short
+
+**Response:** Claude added a shortened version of the Phase 3 SUGGESTION to section 1 of `report.md`
+(2 sentences), under the heading **Releases.**
+**What I did:** accepted.
+**How I checked it:** read it against `src/simulator.py` and `src/incident_source.py`. "4 of 456
+rounds" comes from the Assignment 2 block of statistics.txt for `data/Quickstart/Scenario1`.
+
+---
+
+## Prompt 10: Phase 3 diagnostics before committing (2026-12-11, Claude Code in PyCharm)
+
+> Phase 3 diagnostics before committing. Write scripts in tools/ and outputs in results/diagnostics/. Do not change the planner. Use ONLY training days from data/Scenarios (splits.csv), never data/Evaluation.
+> 1. D3 check. Lateness in the objective is a weighted COUNT, so when every option is late, team size (2nd key) beats response time: a single responder queued an hour away wins over a pair that is late by one minute. On the first 5 training days compare: (A) current (late, team size, response time); (B) A1 order (late, response time, team size); (C) (late, response time + 300 s per extra member); (D) the same with 900 s. Per variant report: deadlines met %, 1-skill and 2-skill on time %, Critical on time %, average response time, team-size counts, and for 'Medical emergency;Rescue' how many went to R5/R10 alone vs to pairs.
+> 2. Attribution on data/Quickstart/Scenario1: (i) full A2 rules, (ii) shifts ignored (everyone always on duty), (iii) two-skill incidents removed, (iv) both. Report on-time % of the single-skill incidents and average response for each.
+> 3. Idle capacity: every 300 s count, per vehicle type, the responders that are on duty with nothing committed (free_at <= t). Report the mean per vehicle type over the day and per 2-hour block, on the same 5 training days, for variant (A) and the best variant from 1.
+> Print the tables; no interpretation in files. Then stop.
+
+**Response:** Claude wrote `tools/diagnostics_phase3.py`, which writes three files in
+`results/diagnostics/`: `d3_objective.md`, `attribution.md` and `idle_capacity.md`. The planner was
+not changed:
+- The variants are a patched copy of the `allocation.py` source, executed as a separate module.
+  Three exact replacements are asserted.
+- Idle capacity is read through the reposition hook, which returns the states unchanged.
+
+Results (5 training days, pooled), deadlines met: A 48.2%, B 36.6%, C 39.1%, D 44.6%. A is
+highest on every day. Attribution on Quickstart, single-skill incidents on time: full 53.1%, shifts
+ignored 82.8%, two-skill incidents removed 89.1%, both 96.7%. Idle capacity (variant A, mean over the
+day): Ambulance 1.68, FireTruck 1.28, PoliceUnit 3.87.
+
+**What I did:** Kept D3, because it gave the most deadlines met on every one of 5 training days (48.2% vs 36.6% for the A1 order); my LLM's hypothesis that D3 hurt was tested and rejected. Attribution: shifts and two-skill demand both cause the drop. Few idle units means repositioning can only have a small effect.
+
+**How I checked it:**
+- Variant A on Scenario1 gives 39.5%, the same as the real planner (Prompt 8).
+- Attribution (iv) gives 96.7% and 278.1 s, the same as the unchanged A1 code on the same incidents
+  (`results/a1_before.txt`: 231/239 on time, 278.1 s).
+
+---
+
+## Prompt 11: keep the disclosure page up to date (2026-12-11, Claude Code in PyCharm)
+
+> Before we move on, Throughout this process do not forget to write to the lLM disclosure page about the decisions I reversed and changed and all that. This is just for your information
+
+**Response:** Claude added a short list to the LLM disclosure section of `report.md`. It covers the
+D3/D10 changes, the D5 correction and constraint, the MRV-versus-brute-force choice, and the golden
+test the LLM had wrongly reported as done. Claude will update the list after every such prompt.
+**What I did:** accepted.
+**How I checked it:** compared each line with Prompts 3, 4, 6 and 8 above.
+
+---
+
 <!-- One entry per phase prompt (Phases 1-8), plus every follow-up that changed something:
      a bug you asked it to fix, a suggestion you rejected, a question about a concept.
      The report's Part 2 and the disclosure page need at least one case where YOU corrected

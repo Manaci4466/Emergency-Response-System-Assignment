@@ -306,7 +306,8 @@ def test_team_csp_matches_brute_force(seed: int) -> None:
     over every order matched the brute force on all 20 rounds, so this is the only difference.
     """
     s, now, incidents, states = random_round(seed)
-    _, _, _, st = allocate(s, A2_COSTS, now, incidents, states)
+    plan, _, _, st = allocate(s, A2_COSTS, now, incidents, states)
+    assert_valid_plan(s, incidents, plan)
     _, _, _, full = allocate(s, A2_COSTS, now, incidents, states, prune=False)
     csp = (st.late_weight, st.team_size, st.response_time)
     bf = brute_force_teams(s, now, incidents, states)
@@ -314,10 +315,53 @@ def test_team_csp_matches_brute_force(seed: int) -> None:
     assert (full.late_weight, full.team_size) == csp[:2]
     assert full.response_time == pytest.approx(st.response_time)
     if shares_a_responder(s, now, incidents, states):
-        assert csp[:2] > bf[:2] or (csp[:2] == bf[:2] and csp[2] >= bf[2] - 1e-6)  # never better
+        # CSP >= brute force holds BY CONSTRUCTION: every plan the CSP can reach is also one of the
+        # brute force's (order, team) combinations, so this only guards the two implementations.
+        assert csp[:2] > bf[:2] or (csp[:2] == bf[:2] and csp[2] >= bf[2] - 1e-6)
     else:
         assert csp[:2] == bf[:2]
         assert csp[2] == pytest.approx(bf[2])
+
+
+def assert_valid_plan(s, incidents, plan) -> None:
+    """Every team covers its skills, starts on duty, ends before the next shift and is timed per D1."""
+    by_id = {i.id: i for i in incidents}
+    for iid in {a.incident_id for a in plan}:
+        team = [a for a in plan if a.incident_id == iid]
+        inc = by_id[iid]
+        assert set().union(*(responder(a.responder_id).capabilities for a in team)) >= inc.required_skills
+        arrival = max(a.arrival for a in team)
+        for a in team:
+            assert a.team_arrival == arrival and a.finish == arrival + inc.time_required
+            assert a.late == (arrival > inc.deadline)
+            assert any(x <= a.start < y for x, y in s.shifts[a.responder_id])  # D4
+            assert all(not (x > a.start and a.finish >= x) for x, _ in s.shifts[a.responder_id])  # D5
+
+
+# Measured on the 8 shared-responder rounds (seed: CSP - brute force, late weight / seconds):
+# equal on 2, 3, 6; worse on 12 (0 / +2461 s), 16 (0 / +864 s), 10 (+4 / +3611 s),
+# 14 (+4 / -1517 s: lateness ranks first) and 17 (+8 / +2878 s). Team sizes are always equal.
+SHARED_GAPS = {2: (0, 0), 3: (0, 0), 6: (0, 0), 10: (4, 3611.4), 12: (0, 2461.0),
+               14: (4, -1517.2), 16: (0, 864.0), 17: (8, 2878.2)}
+
+
+def test_shared_responder_rounds_gap_report() -> None:
+    """How much the MRV job-order limitation costs on the shared-responder rounds (printed with -s)."""
+    shared = {}
+    for seed in range(20):
+        s, now, incidents, states = random_round(seed)
+        if not shares_a_responder(s, now, incidents, states):
+            continue
+        st = allocate(s, A2_COSTS, now, incidents, states)[3]
+        bf = brute_force_teams(s, now, incidents, states)
+        assert st.team_size == bf[1]
+        shared[seed] = (st.late_weight - bf[0], round(st.response_time - bf[2], 1))
+    equal = [k for k, (dl, dr) in shared.items() if dl == 0 and abs(dr) < 0.1]
+    print(f"\nshared-responder rounds: {len(shared)}; equal to brute force: {len(equal)}; "
+          f"worse: {len(shared) - len(equal)} -> {shared}")
+    assert shared.keys() == SHARED_GAPS.keys()
+    for seed, gap in SHARED_GAPS.items():
+        assert shared[seed] == pytest.approx(gap, abs=0.1), seed
 
 
 def test_brute_force_rounds_are_not_trivial() -> None:

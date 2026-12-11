@@ -143,3 +143,105 @@ def test_run_py_accepts_boundary_options(tmp_path: Path) -> None:
     subprocess.run([sys.executable, "run.py", str(SCENARIOS / "small"), "--out", str(tmp_path / "x"),
                     "--tau", "1", "--unobserved-traffic", "1", "--node-limit", "1"],
                    cwd=ROOT, capture_output=True, text=True, check=True)
+
+
+# ---------------------------------------------------------------- Assignment 2 (Phase 3)
+
+
+
+from src.data_loader import Scenario, load_city, load_incidents
+from src.incident_source import GENERATOR_DIR, CsvReplay, GeneratorSource
+from src.statistics import compute_day_statistics
+
+CITY = load_city(GENERATOR_DIR / "city")
+DAY0 = None  # the incidents of seed 42, training day 0, loaded once
+
+
+def day0() -> list[Incident]:
+    global DAY0
+    if DAY0 is None:
+        src = GeneratorSource(42, "training", 0)
+        DAY0 = src.release_until(43200)
+    return list(DAY0)
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("policy", ["csp", "greedy"])
+def test_a1_golden_outputs_are_byte_identical(name: str, policy: str, tmp_path: Path) -> None:
+    """The committed A1 results (results/<name>-<policy>/) must be reproduced exactly."""
+    out = tmp_path / name
+    subprocess.run([sys.executable, "run.py", str(SCENARIOS / name), "--policy", policy,
+                    "--out", str(out)], cwd=ROOT, capture_output=True, text=True, check=True)
+    for f in ("plan.json", "statistics.txt"):
+        assert (out / f).read_text() == (ROOT / "results" / f"{name}-{policy}" / f).read_text(), f
+
+
+def test_csv_replay_and_generator_give_the_same_plan(tmp_path: Path) -> None:
+    from tests.test_incident_source import generated_csv
+    folder = generated_csv(tmp_path)
+    csv_run = simulate(CITY, source=CsvReplay(load_incidents(folder / "incidents.csv")))
+    gen_run = simulate(CITY, source=GeneratorSource(42, "training", 0))
+    assert csv_run.assignments == gen_run.assignments
+    assert csv_run.unhandled == gen_run.unhandled
+    assert len(csv_run.released) == 420
+
+
+def test_no_clairvoyance_on_a_generated_day() -> None:
+    """Change every incident after T: all assignments that start at or before T stay identical."""
+    T = 20000.0
+    original = day0()
+    future = {i.id for i in original if i.timestamp > T}
+    changed = [dataclasses.replace(i, location="N1", priority="Critical", deadline=i.timestamp + 240,
+                                   required_capability="Medical emergency;Rescue")
+               if i.id in future else i for i in original]
+    before = simulate(CITY, source=CsvReplay(original))
+    after = simulate(CITY, source=CsvReplay(changed))
+    early = lambda res: [a for a in res.assignments if a.start <= T]  # noqa: E731
+    assert len(early(before)) > 100 and early(before) == early(after)
+    assert before.assignments != after.assignments  # the change really mattered later on
+
+
+def test_incident_without_on_duty_holder_waits_for_the_shift() -> None:
+    """R4 is off duty in [3600, 10800): an incident at 5000 waits in the pool until 10800 (D6)."""
+    r4 = next(r for r in CITY.responders if r.id == "R4")
+    s = Scenario(CITY.nodes, CITY.roads, [r4], [], CITY.reports, CITY.traffic_obs, CITY.road_model,
+                 CITY.traffic_model, shifts={"R4": CITY.shifts["R4"]})
+    inc = Incident("I1", "N50", "High", 6000.0, sorted(r4.capabilities)[0], 5000.0, 600.0)
+    res = simulate(s, source=CsvReplay([inc]))
+    assert [r.time for r in res.rounds] == [5000.0, 10800.0]  # retried only when the shift starts
+    (a,) = res.assignments
+    assert a.start == 10800.0 and a.path[0] == r4.start_location and a.late
+    assert res.unhandled == []
+
+
+def test_day_statistics_hand_made() -> None:
+    incidents = [Incident("I1", "A", "High", 100.0, "x;y", 0.0, 50.0),  # 2-member team, on time
+                 Incident("I2", "B", "Low", 10.0, "x", 0.0, 50.0),  # late
+                 Incident("I3", "C", "Low", 10.0, "y", 0.0, 50.0)]  # unhandled
+    assignments = [Assignment("R1", "I1", ("A",), 0.0, 20.0, 130.0, False, 80.0),
+                   Assignment("R2", "I1", ("B", "A"), 0.0, 80.0, 130.0, False, 80.0),
+                   Assignment("R3", "I2", ("B",), 0.0, 30.0, 80.0, True)]
+    shifts = {"R1": ((0.0, 100.0),), "R2": ((0.0, 1000.0),), "R3": ((0.0, 60.0),)}
+    st = compute_statistics(incidents, assignments, ["I3"])
+    assert st.handled == 2 and st.responders_used == 3
+    assert st.avg_response_time == pytest.approx((80 + 30) / 2)  # TEAM arrival for I1
+    day = compute_day_statistics(incidents, assignments, ["I3"], shifts)
+    assert day.by_skills == {1: (0, 2), 2: (1, 1)}
+    assert day.team_sizes == {1: 1, 2: 1}
+    assert day.overtime == pytest.approx((130 - 100) + (80 - 60))  # R1 and R3 run past their shift
+    assert day.unhandled_end == 1 and day.moves == 0
+    with pytest.raises(ValueError, match="disagree"):
+        compute_statistics(incidents, [assignments[0], dataclasses.replace(assignments[1],
+                                                                            team_arrival=70.0)], [])
+
+
+def test_run_py_generate_matches_folder(tmp_path: Path) -> None:
+    from tests.test_incident_source import generated_csv
+    folder = generated_csv(tmp_path)
+    for args, out in ([str(folder)], "csv"), (["--generate", "--seed", "42", "--split", "training",
+                                                "--day", "0"], "gen"):
+        subprocess.run([sys.executable, "run.py", *args, "--out", str(tmp_path / out)],
+                       cwd=ROOT, capture_output=True, text=True)
+    assert (tmp_path / "csv" / "plan.json").read_text() == (tmp_path / "gen" / "plan.json").read_text()
+    assert json.loads((tmp_path / "gen" / "moves.json").read_text()) == []
+    assert "Assignment 2 details:" in (tmp_path / "gen" / "statistics.txt").read_text()

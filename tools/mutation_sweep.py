@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-COPY = ["src", "tests", "run.py", "pyproject.toml", "Scenarios", "generator"]
+COPY = ["src", "tests", "run.py", "pyproject.toml", "Scenarios", "generator", "results"]
 
 
 @dataclass(frozen=True)
@@ -100,8 +100,8 @@ MUTANTS: list[Mutant] = [
     Mutant("src/allocation.py", "    if best_obj == NO_PLAN:", "    if False:",
            "no greedy fallback when the node limit is hit"),
     # ---------------------------------------------------------------- phase 6: simulator + statistics
-    Mutant("src/simulator.py", "for t in sorted(groups)]", "for t in sorted(groups, reverse=True)]",
-           "rounds processed latest first (clairvoyance)"),
+    Mutant("src/incident_source.py", "            if inc.timestamp > t:  # not known yet: no clairvoyance",
+           "            if False:", "every incident released at t = 0 (clairvoyance)"),
     Mutant("src/statistics.py", "100.0 * len(on_time) / total if total else 100.0",
            "100.0 * len(on_time) / max(len(arrival), 1)", "deadlines met over handled instead of ALL"),
     Mutant("src/statistics.py", "sum(response) / len(response) if response else None",

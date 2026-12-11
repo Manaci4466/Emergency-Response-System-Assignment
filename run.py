@@ -1,10 +1,14 @@
 """@brief Entry point of the system.
 
-Usage: python run.py Scenarios/NAME [--out DIR] [--tau 0.5] [--policy csp|greedy]
-[--unobserved-traffic 1.0] [--node-limit 100000]
+Usage:
+  python run.py SCENARIO_FOLDER [options]                          (replay its incidents.csv)
+  python run.py --generate --seed 42 --split training --day 0 [options]   (city from generator/city)
+Options: --out DIR, --policy csp|greedy, --tick 1, --reposition none, --reposition-interval 300,
+         --tau 0.5, --unobserved-traffic 1.0, --node-limit 100000.
 
-Writes DIR/plan.json (list of {responder_id, incident_id, path, time}) and DIR/statistics.txt,
-then validates the written plan with the independent validator. Default DIR = output/NAME.
+Writes DIR/plan.json (list of {responder_id, incident_id, path, time}; one entry per team member),
+DIR/moves.json and DIR/statistics.txt, then validates the written plan with the independent
+validator. Default DIR = output/<folder name> or output/generated-<split>-<seed>-<day>.
 Times are in seconds. Exit code 0 = valid plan, 1 = validator errors, 2 = invalid options.
 """
 from __future__ import annotations
@@ -15,10 +19,11 @@ import sys
 from pathlib import Path
 
 from src.allocation import NODE_LIMIT, id_key
-from src.data_loader import load_scenario
+from src.data_loader import load_city, load_scenario
+from src.incident_source import GENERATOR_DIR, GeneratorSource
 from src.search import heuristic_description, heuristic_is_admissible
 from src.simulator import POLICIES, SimulationResult, simulate
-from src.statistics import compute_statistics, format_statistics
+from src.statistics import compute_day_statistics, compute_statistics, format_statistics
 from src.validator import check_statistics, validate
 
 
@@ -78,13 +83,38 @@ def _positive_int(text: str) -> int:
     return value
 
 
+def _positive_float(text: str) -> float:
+    """@brief argparse type for --tick and --reposition-interval: must be > 0.
+    @param text The command-line value.
+    @return The value as float.
+    @exception argparse.ArgumentTypeError If not positive.
+    """
+    value = float(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"value must be > 0, got {value}")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     """@brief Run one scenario: load, simulate, write the outputs, validate.
     @param argv Command-line arguments (default: sys.argv).
     @return Exit code: 0 if the written plan is valid, 1 if the validator finds errors.
     """
     parser = argparse.ArgumentParser(description="Emergency response decision-support system")
-    parser.add_argument("scenario", type=Path, help="scenario folder, e.g. Scenarios/small")
+    parser.add_argument("scenario", type=Path, nargs="?",
+                        help="scenario folder, e.g. Scenarios/small (omit with --generate)")
+    parser.add_argument("--generate", action="store_true",
+                        help="release incidents from the generator instead of a folder")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--split", choices=["training", "validation", "evaluation"],
+                        default="training")
+    parser.add_argument("--day", type=int, default=0, help="zero-based day index in the split")
+    parser.add_argument("--demand-scale", type=_positive_float, default=1.0)
+    parser.add_argument("--tick", type=_positive_float, default=1.0,
+                        help="seconds between release/allocation steps")
+    parser.add_argument("--reposition", choices=["none"], default="none",
+                        help="where idle responders wait (none = where the last job ended)")
+    parser.add_argument("--reposition-interval", type=_positive_float, default=300.0)
     parser.add_argument("--out", type=Path, default=None, help="output folder (default output/<name>)")
     parser.add_argument("--tau", type=_tau, default=0.5,
                         help="road unusable if P(Blocked) >= tau, in (0, 1]")
@@ -94,9 +124,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--node-limit", type=_positive_int, default=NODE_LIMIT,
                         help="CSP search nodes per round before the best plan so far is used")
     args = parser.parse_args(argv)
+    if args.generate == (args.scenario is not None):
+        parser.error("give either a scenario folder or --generate, not both")
 
-    scenario = load_scenario(args.scenario)
-    out = args.out or Path("output") / args.scenario.name
+    if args.generate:
+        scenario = load_city(GENERATOR_DIR / "city")
+        source = GeneratorSource(args.seed, args.split, args.day, args.demand_scale)
+        name = f"generated-{args.split}-{args.seed}-{args.day}"
+        a2 = True
+    else:
+        scenario = load_scenario(args.scenario)
+        source = None  # replay the folder's incidents.csv
+        name = args.scenario.name
+        a2 = (args.scenario / "shifts.csv").exists()  # A1 folders keep the A1 statistics text
+    out = args.out or Path("output") / name
     out.mkdir(parents=True, exist_ok=True)
 
     # The A* heuristic needs every road to be at least as long as the straight line: check the data.
@@ -105,7 +146,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"WARNING: {heuristic_description(scenario)}; using uniform-cost search")
 
     result = simulate(scenario, tau=args.tau, unobserved_traffic=args.unobserved_traffic,
-                      policy=args.policy, node_limit=args.node_limit)
+                      policy=args.policy, node_limit=args.node_limit, source=source,
+                      tick=args.tick, reposition_interval=args.reposition_interval)
+    scenario.incidents = result.released  # the day's incidents (for --generate: as released)
     if result.limit_rounds:
         rounds = ", ".join(f"t = {t:g}" for t in result.limit_rounds)
         warning = (f"CSP node limit ({args.node_limit}) hit in round(s) {rounds}: "
@@ -113,13 +156,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"WARNING: {warning}")
         notes.append(f"WARNING: {warning}")
     stats = compute_statistics(scenario.incidents, result.assignments, result.unhandled)
+    day = compute_day_statistics(scenario.incidents, result.assignments, result.unhandled,
+                                 scenario.shifts, result.rounds, result.moves) if a2 else None
     header = f"policy {args.policy}, tau {args.tau}, unobserved traffic {args.unobserved_traffic}"
 
     (out / "plan.json").write_text(json.dumps(plan_entries(result), indent=2) + "\n")
-    (out / "statistics.txt").write_text(format_statistics(stats, header, notes))
+    (out / "moves.json").write_text(json.dumps(result.moves, indent=2) + "\n")
+    (out / "statistics.txt").write_text(format_statistics(stats, header, notes, day))
 
     avg = "n/a" if stats.avg_response_time is None else f"{stats.avg_response_time:.1f} s"
-    print(f"{args.scenario.name} ({header}): {stats.handled}/{stats.total} handled, "
+    print(f"{name} ({header}): {stats.handled}/{stats.total} handled, "
           f"{stats.responders_used} responders, avg response {avg}, "
           f"deadlines met {stats.deadlines_met_pct:.1f}% -> {out}")
 
